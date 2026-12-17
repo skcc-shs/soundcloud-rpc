@@ -9,6 +9,7 @@ const SEND_CHANNELS = new Set([
     'navigate-forward',
     'refresh-page',
     'title-bar-double-click',
+    'toggle-settings',
 ]);
 
 const INVOKE_CHANNELS = new Set(['get-navigation-controls-enabled', 'get-theme-colors', 'is-maximized']);
@@ -16,7 +17,9 @@ const INVOKE_CHANNELS = new Set(['get-navigation-controls-enabled', 'get-theme-c
 const ON_CHANNELS = new Set([
     'navigation-controls-toggle',
     'navigation-state-changed',
+    'now-playing-changed',
     'refresh-state-changed',
+    'settings-visibility-changed',
     'theme-changed',
     'theme-colors-changed',
 ]);

@@ -11,6 +11,7 @@ export interface CustomTheme {
     filePath: string;
     css: string;
     metadata: FileMetadata;
+    builtIn: boolean;
 }
 
 export class ThemeService {
@@ -18,12 +19,15 @@ export class ThemeService {
     private customThemes: Map<string, CustomTheme> = new Map();
     private currentCustomTheme: string | null = null;
     private themesPath: string;
+    private builtInThemesPath: string | null;
     private emitter = new EventEmitter();
     private stopWatching?: () => void;
 
-    constructor(store: ElectronStore) {
+    // Themes in builtInThemesPath ship with the app; a file with the same name in the user folder overrides one.
+    constructor(store: ElectronStore, builtInThemesPath: string | null = null) {
         this.store = store;
         this.themesPath = join(app.getPath('userData'), 'themes');
+        this.builtInThemesPath = builtInThemesPath;
         this.ensureThemesDirectory();
         this.loadCustomThemes();
         this.setupIpcHandlers();
@@ -47,15 +51,20 @@ export class ThemeService {
     }
 
     private loadCustomThemes(): void {
+        if (this.builtInThemesPath) this.loadThemesFrom(this.builtInThemesPath, true);
+        this.loadThemesFrom(this.themesPath, false);
+    }
+
+    private loadThemesFrom(dir: string, builtIn: boolean): void {
         try {
-            if (!existsSync(this.themesPath)) {
+            if (!existsSync(dir)) {
                 return;
             }
 
-            const files = readdirSync(this.themesPath);
+            const files = readdirSync(dir);
 
             for (const file of files) {
-                const filePath = join(this.themesPath, file);
+                const filePath = join(dir, file);
                 const stat = statSync(filePath);
 
                 if (stat.isFile() && extname(file).toLowerCase() === '.css') {
@@ -70,16 +79,17 @@ export class ThemeService {
                             filePath,
                             css,
                             metadata,
+                            builtIn,
                         });
 
-                        console.log(`Loaded custom theme: ${themeName}`);
+                        console.log(`Loaded ${builtIn ? 'built-in' : 'custom'} theme: ${themeName}`);
                     } catch (error) {
                         console.error(`Failed to load theme ${file}:`, error);
                     }
                 }
             }
         } catch (error) {
-            console.error('Failed to load custom themes:', error);
+            console.error(`Failed to load themes from ${dir}:`, error);
         }
     }
 
@@ -117,7 +127,13 @@ export class ThemeService {
                                 const css = readFileSync(filePath, 'utf-8');
                                 const metadata = parseMetadata(css, 'css');
                                 if (!metadata.name) metadata.name = themeName;
-                                this.customThemes.set(themeName, { name: themeName, filePath, css, metadata });
+                                this.customThemes.set(themeName, {
+                                    name: themeName,
+                                    filePath,
+                                    css,
+                                    metadata,
+                                    builtIn: false,
+                                });
                             }
                         }
 
@@ -150,6 +166,7 @@ export class ThemeService {
                 name: theme.name,
                 filePath: theme.filePath,
                 metadata: theme.metadata,
+                builtIn: theme.builtIn,
             }));
         });
 
@@ -176,6 +193,7 @@ export class ThemeService {
                 name: theme.name,
                 filePath: theme.filePath,
                 metadata: theme.metadata,
+                builtIn: theme.builtIn,
             }));
         });
 

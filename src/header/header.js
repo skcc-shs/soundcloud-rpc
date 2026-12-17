@@ -172,6 +172,10 @@ document.querySelector('.navigation-controls')?.addEventListener('click', (e) =>
     }
 });
 
+document.getElementById('settings-btn')?.addEventListener('click', () => {
+    ipcRenderer.send('toggle-settings');
+});
+
 // Window control event listeners for Windows
 document.getElementById('minimize-btn')?.addEventListener('click', () => {
     ipcRenderer.send('minimize-window');
@@ -226,6 +230,23 @@ ipcRenderer.on('navigation-state-changed', (_, state) => {
 // Listen for refresh state changes
 ipcRenderer.on('refresh-state-changed', (_, refreshing) => {
     updateNavigationState({ refreshing });
+});
+
+// Highlight the settings button while the settings panel is open
+ipcRenderer.on('settings-visibility-changed', (_, visible) => {
+    document.getElementById('settings-btn')?.classList.toggle('active', Boolean(visible));
+});
+
+// Show the current track in the title bar
+ipcRenderer.on('now-playing-changed', (_, track) => {
+    const el = document.getElementById('now-playing');
+    if (!el) return;
+    const title = track && track.title ? track.title : '';
+    const author = track && track.author ? track.author : '';
+    const text = title ? (author ? `${author} - ${title}` : title) : '';
+    el.textContent = text;
+    el.title = text;
+    el.classList.toggle('paused', Boolean(text) && !track.isPlaying);
 });
 
 // Listen for navigation controls toggle

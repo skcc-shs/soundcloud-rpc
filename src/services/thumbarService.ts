@@ -2,6 +2,7 @@ import { BrowserView, BrowserWindow, nativeImage } from 'electron';
 import * as path from 'path';
 import { TranslationService } from './translationService';
 import { RESOURCES_PATH } from '../main';
+import { runPlayerAction } from './playerControls';
 export class ThumbarService {
     private translationService: TranslationService;
 
@@ -29,39 +30,12 @@ export class ThumbarService {
                     ? this.translationService.translate('unlike')
                     : this.translationService.translate('like'),
                 icon: isLiked ? unlikeIcon : likeIcon,
-                click: () => {
-                    mainWindow.webContents
-                        .executeJavaScript(
-                            `
-                        (() => {
-                            const button =
-                                document.querySelector('.playbackSoundBadge__like') ||
-                                document.querySelector('.playbackSoundBadge .sc-button-like') ||
-                                document.querySelector('.sc-button-like');
-                            if (!button) return false;
-                            button.click();
-                            return true;
-                        })();
-                    `,
-                        )
-                        .then((clicked: boolean) => {
-                            if (!clicked) {
-                                console.warn('Thumbar like click: like button not found in player');
-                            }
-                        })
-                        .catch((error: unknown) => {
-                            console.error('Thumbar like click failed:', error);
-                        });
-                },
+                click: () => runPlayerAction(mainWindow.webContents, 'like'),
             },
             {
                 tooltip: this.translationService.translate('previous'),
                 icon: backwardIcon,
-                click: () => {
-                    mainWindow.webContents.executeJavaScript(`
-                        document.querySelector('.skipControl__previous')?.click();
-                    `);
-                },
+                click: () => runPlayerAction(mainWindow.webContents, 'previous'),
             },
             {
                 tooltip: isPlaying
@@ -70,9 +44,7 @@ export class ThumbarService {
                 icon: isPlaying ? pauseIcon : playIcon,
                 click: () => {
                     isPlaying = !isPlaying;
-                    mainWindow.webContents.executeJavaScript(`
-                        document.querySelector('.playControl')?.click();
-                    `);
+                    runPlayerAction(mainWindow.webContents, 'playPause');
                     buttons[2].tooltip = isPlaying
                         ? this.translationService.translate('pause')
                         : this.translationService.translate('play');
@@ -81,11 +53,7 @@ export class ThumbarService {
             {
                 tooltip: this.translationService.translate('next'),
                 icon: forwardIcon,
-                click: () => {
-                    mainWindow.webContents.executeJavaScript(`
-                        document.querySelector('.skipControl__next')?.click();
-                    `);
-                },
+                click: () => runPlayerAction(mainWindow.webContents, 'next'),
             },
         ];
         win.setThumbarButtons(buttons);

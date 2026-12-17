@@ -13,7 +13,8 @@ import {
 import { ElectronBlocker, fullLists } from '@ghostery/adblocker-electron';
 import { readFileSync, writeFileSync, existsSync, mkdirSync, copyFileSync } from 'fs';
 import fetch from 'cross-fetch';
-import { setupDarwinMenu } from './macos/menu';
+import { setupDarwinMenu, setKeepOnTopChecked } from './macos/menu';
+import { DockMenu } from './macos/dockMenu';
 import { buildDesktopEntry } from './linux/desktopEntry';
 import { isSandboxUsable, systemSandboxProbe } from './linux/sandbox';
 import { NotificationManager } from './notifications/notificationManager';
@@ -43,6 +44,11 @@ export const RESOURCES_PATH = app.isPackaged
     ? path.join(process.resourcesPath, 'assets')
     : path.join(__dirname, '../assets');
 console.log(`Resources path: ${RESOURCES_PATH}`);
+
+// Theme CSS files bundled with the app (repo `themes/`, copied by electron-builder extraResources).
+const BUILT_IN_THEMES_PATH = app.isPackaged
+    ? path.join(process.resourcesPath, 'themes')
+    : path.join(__dirname, '../themes');
 
 // Store configuration
 const store = new Store({
@@ -92,6 +98,7 @@ let lastFmService: LastFmService;
 let webhookService: WebhookService;
 let translationService: TranslationService;
 let thumbarService: ThumbarService;
+let dockMenu: DockMenu | null = null;
 let themeService: ThemeService;
 let shortcutService: ShortcutService;
 let pluginService: PluginService;
@@ -505,17 +512,9 @@ function setupWindowControls() {
     });
 
     // nav handlers
-    ipcMain.on('navigate-back', () => {
-        if (contentView && contentView.webContents.navigationHistory.canGoBack()) {
-            contentView.webContents.navigationHistory.goBack();
-        }
-    });
+    ipcMain.on('navigate-back', navigateBack);
 
-    ipcMain.on('navigate-forward', () => {
-        if (contentView && contentView.webContents.navigationHistory.canGoForward()) {
-            contentView.webContents.navigationHistory.goForward();
-        }
-    });
+    ipcMain.on('navigate-forward', navigateForward);
 
     ipcMain.on('refresh-page', () => {
         if (contentView) {
@@ -565,6 +564,44 @@ function setupWindowControls() {
 let headerView: BrowserView | null;
 let contentView: BrowserView;
 
+const DEFAULT_START_URL = 'https://soundcloud.com/discover';
+
+function navigateBack(): void {
+    if (contentView && contentView.webContents.navigationHistory.canGoBack()) {
+        contentView.webContents.navigationHistory.goBack();
+    }
+}
+
+function navigateForward(): void {
+    if (contentView && contentView.webContents.navigationHistory.canGoForward()) {
+        contentView.webContents.navigationHistory.goForward();
+    }
+}
+
+function setAlwaysOnTop(enabled: boolean): void {
+    if (mainWindow) mainWindow.setAlwaysOnTop(enabled);
+    store.set('alwaysOnTop', enabled);
+    if (process.platform === 'darwin') setKeepOnTopChecked(enabled);
+}
+
+// Only pages on soundcloud.com itself are restored; sign-in, captcha and other hosts fall back to the default.
+function getRestorableUrl(raw: unknown): string | null {
+    if (typeof raw !== 'string') return null;
+    try {
+        const url = new URL(raw);
+        if (url.protocol !== 'https:' || url.hostname !== 'soundcloud.com') return null;
+        if (/^\/(signin|logout|signup)(\/|$)/i.test(url.pathname)) return null;
+        return url.toString();
+    } catch {
+        return null;
+    }
+}
+
+function rememberLastUrl(raw: string): void {
+    const url = getRestorableUrl(raw);
+    if (url && store.get('lastUrl') !== url) store.set('lastUrl', url);
+}
+
 // Main initialization
 async function init() {
     // Wait for Widevine CDM to be ready
@@ -579,13 +616,21 @@ async function init() {
     installDesktopFile();
     setupTray();
 
-    if (process.platform === 'darwin') setupDarwinMenu();
-    else Menu.setApplicationMenu(null);
+    if (process.platform === 'darwin') {
+        setupDarwinMenu({
+            openSettings: () => settingsManager?.toggle(),
+            goBack: navigateBack,
+            goForward: navigateForward,
+            setAlwaysOnTop,
+            isAlwaysOnTop: () => store.get('alwaysOnTop', false) as boolean,
+        });
+    } else Menu.setApplicationMenu(null);
 
     const windowState = windowStateManager({ defaultWidth: 800, defaultHeight: 800 });
     mainWindow = createBrowserWindow(windowState);
 
     windowState.manage(mainWindow);
+    if (store.get('alwaysOnTop', false)) mainWindow.setAlwaysOnTop(true);
 
     // handle window close event for minimize to tray
     mainWindow.on('close', (event) => {
@@ -655,7 +700,7 @@ async function init() {
 
     // Initialize services
     translationService = new TranslationService();
-    themeService = new ThemeService(store);
+    themeService = new ThemeService(store, BUILT_IN_THEMES_PATH);
     pluginService = new PluginService(store);
     pluginService.setContentView(contentView);
     // hot reload custom theme CSS when files change
@@ -670,6 +715,13 @@ async function init() {
     webhookService = new WebhookService(store);
     shortcutService = new ShortcutService(mainWindow);
     shortcutService.attachToWebContents(contentView.webContents);
+    shortcutService.attachToWebContents(headerView.webContents);
+    settingsManager.onWebContentsCreated((webContents) => shortcutService.attachToWebContents(webContents));
+    settingsManager.onVisibilityChange((visible) => {
+        shortcutService.setEnabled('closeSettings', visible);
+        headerView?.webContents.send('settings-visibility-changed', visible);
+    });
+    if (process.platform === 'darwin') dockMenu = new DockMenu(() => contentView?.webContents, translationService);
     if (platform() === 'win32') thumbarService = new ThumbarService(translationService);
 
     setupMemoryPressureHandler();
@@ -744,7 +796,7 @@ async function init() {
 
     // Apply initial settings
     await proxyService.apply();
-    contentView.webContents.loadURL('https://soundcloud.com/discover');
+    contentView.webContents.loadURL(getRestorableUrl(store.get('lastUrl')) ?? DEFAULT_START_URL);
 
     // Function to update navigation state in header
     function updateNavigationState() {
@@ -758,12 +810,14 @@ async function init() {
     }
 
     // Listen for navigation events to update button states
-    contentView.webContents.on('did-navigate', () => {
+    contentView.webContents.on('did-navigate', (_event, url) => {
         updateNavigationState();
+        rememberLastUrl(url);
     });
 
-    contentView.webContents.on('did-navigate-in-page', () => {
+    contentView.webContents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
         updateNavigationState();
+        if (isMainFrame) rememberLastUrl(url);
     });
 
     // Listen for page load events to manage refresh state
@@ -1267,6 +1321,47 @@ function applyThemeToContent(isDark: boolean) {
                         console.log('Removed custom theme CSS');
                     }
                 }
+
+                // Newer pages (track pages, sidebar modules) render inside same-origin iframes
+                // that do not inherit the top document's styles, so the theme CSS is copied into
+                // each of them. The observer is installed once per document; later calls only
+                // replace the CSS it copies.
+                window.__scThemeCSS = contentCSS.trim() ? contentCSS : '';
+                if (!window.__scThemeFrames) {
+                    const syncFrame = (frame) => {
+                        let doc = null;
+                        try { doc = frame.contentDocument; } catch (e) { return; }
+                        if (!doc || !doc.head) return;
+                        let style = doc.getElementById('custom-theme-style');
+                        if (!window.__scThemeCSS) {
+                            if (style) style.remove();
+                            return;
+                        }
+                        if (!style) {
+                            style = doc.createElement('style');
+                            style.id = 'custom-theme-style';
+                            doc.head.appendChild(style);
+                        }
+                        if (style.textContent !== window.__scThemeCSS) style.textContent = window.__scThemeCSS;
+                    };
+                    const syncAll = () => {
+                        document.querySelectorAll('iframe').forEach((frame) => {
+                            if (!frame.__scThemeHooked) {
+                                frame.__scThemeHooked = true;
+                                frame.addEventListener('load', () => syncFrame(frame));
+                            }
+                            syncFrame(frame);
+                        });
+                    };
+                    let pending = false;
+                    new MutationObserver(() => {
+                        if (pending) return;
+                        pending = true;
+                        requestAnimationFrame(() => { pending = false; syncAll(); });
+                    }).observe(document.documentElement, { childList: true, subtree: true });
+                    window.__scThemeFrames = syncAll;
+                }
+                window.__scThemeFrames();
             } catch(e) {
                 console.error('Error applying theme:', e);
             }
@@ -1325,6 +1420,25 @@ function initializeShortcuts() {
     if (!mainWindow || !contentView || !settingsManager) return;
 
     shortcutService.register('openSettings', 'F1', 'Open Settings', () => settingsManager.toggle());
+    shortcutService.register(
+        'closeSettings',
+        'Escape',
+        'Close Settings',
+        () => {
+            if (settingsManager.isOpen()) settingsManager.toggle();
+        },
+        false,
+    );
+
+    // On macOS these live in the application menu so they work from any focused view.
+    if (process.platform !== 'darwin') {
+        shortcutService.register('openSettingsAlt', 'CommandOrControl+,', 'Open Settings', () =>
+            settingsManager.toggle(),
+        );
+        shortcutService.register('alwaysOnTop', 'CommandOrControl+Shift+T', 'Keep on Top', () =>
+            setAlwaysOnTop(!mainWindow.isAlwaysOnTop()),
+        );
+    }
 
     if (devMode) {
         shortcutService.register('devTools', 'F12', 'Open Developer Tools', () => {
@@ -1501,6 +1615,8 @@ function setupTranslationHandlers() {
     });
 }
 
+let lastNowPlayingKey = '';
+
 // setup audio event handler for track updates
 function setupAudioHandler() {
     ipcMain.on('soundcloud:captcha', (event, url: unknown) => {
@@ -1570,5 +1686,18 @@ function setupAudioHandler() {
         if (thumbarService) {
             thumbarService.updateThumbarButtons(mainWindow, result.isPlaying, result.isLiked, contentView);
         }
+
+        const nowPlaying = {
+            title: result.title,
+            author: result.author,
+            isPlaying: result.isPlaying,
+            isLiked: result.isLiked,
+        };
+        const nowPlayingKey = JSON.stringify(nowPlaying);
+        if (nowPlayingKey !== lastNowPlayingKey) {
+            lastNowPlayingKey = nowPlayingKey;
+            headerView?.webContents.send('now-playing-changed', nowPlaying);
+        }
+        dockMenu?.update(nowPlaying);
     });
 }

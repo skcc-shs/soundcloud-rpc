@@ -139,12 +139,30 @@ body.platform-darwin .navigation-controls {
 .title-bar {
     display: flex;
     align-items: center;
+    justify-content: center;
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
     max-width: calc(100% - 220px);
     cursor: default;
     flex: 1;
+    min-width: 0;
+    height: 100%;
+}
+
+.now-playing {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    padding: 0 12px;
+    font-size: 12px;
+    color: var(--header-text);
+    opacity: 0.8;
+    transition: opacity 0.2s;
+}
+
+.now-playing.paused {
+    opacity: 0.45;
 }
 
 .window-controls {
@@ -155,6 +173,38 @@ body.platform-darwin .navigation-controls {
 .control-group {
     display: flex;
     align-items: center;
+}
+
+/* Settings button: always visible, independent of the navigation-controls setting */
+.header-actions {
+    display: flex;
+    align-items: center;
+    padding-top: 2px;
+}
+
+.header-actions .nav-button {
+    border: none;
+    background: transparent;
+    padding: 0;
+    cursor: default;
+    color: var(--header-text);
+}
+
+.header-actions .nav-button:hover {
+    background-color: var(--hover-bg);
+}
+
+.header-actions .nav-button.active {
+    opacity: 1;
+    background-color: var(--hover-bg);
+}
+
+.header-actions .nav-button.active svg {
+    color: var(--header-accent);
+}
+
+body.platform-darwin .header-actions .nav-button {
+    margin-right: 0;
 }
 
 /* Windows Controls */

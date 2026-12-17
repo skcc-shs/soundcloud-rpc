@@ -38,6 +38,13 @@
             {
                 "from": "assets/icons",
                 "to": "assets/icons"
+            },
+            {
+                "from": "themes",
+                "to": "themes",
+                "filter": [
+                    "*.css"
+                ]
             }
         ],
         "files": [

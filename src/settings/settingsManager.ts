@@ -14,6 +14,8 @@ export class SettingsManager {
     private translationService: TranslationService;
     private devMode = process.argv.includes('--dev');
     private useMacOptimizations = process.platform === 'darwin';
+    private visibilityListener: ((visible: boolean) => void) | null = null;
+    private webContentsListener: ((webContents: Electron.WebContents) => void) | null = null;
 
     constructor(parentWindow: BrowserWindow, store: ElectronStore, translationService: TranslationService) {
         this.parentWindow = parentWindow;
@@ -29,6 +31,26 @@ export class SettingsManager {
         if (!this.useMacOptimizations) {
             this.createView();
         }
+    }
+
+    public isOpen(): boolean {
+        return this.isVisible;
+    }
+
+    // Called with true when the panel starts opening and false once it has finished closing.
+    public onVisibilityChange(listener: (visible: boolean) => void): void {
+        this.visibilityListener = listener;
+    }
+
+    // Called for every web contents the panel creates; on macOS the view is rebuilt on each open.
+    public onWebContentsCreated(listener: (webContents: Electron.WebContents) => void): void {
+        this.webContentsListener = listener;
+        if (this.view) listener(this.view.webContents);
+    }
+
+    private setVisible(visible: boolean): void {
+        this.isVisible = visible;
+        this.visibilityListener?.(visible);
     }
 
     public toggle(): void {
@@ -57,6 +79,8 @@ export class SettingsManager {
             },
         });
 
+        this.webContentsListener?.(this.view.webContents);
+
         // add view immediately but keep off-screen until shown
         this.parentWindow.addBrowserView(this.view);
         this.view.setBounds({ x: 0, y: -10000, width: 0, height: 0 });
@@ -67,7 +91,7 @@ export class SettingsManager {
         // listen for hide message from panel
         this.view.webContents.on('console-message', (_, __, message) => {
             if (message === 'hidePanel') {
-                this.isVisible = false;
+                this.setVisible(false);
                 if (this.useMacOptimizations) {
                     this.teardownView();
                 } else if (this.view) {
@@ -1218,7 +1242,7 @@ export class SettingsManager {
                     themes.forEach(theme => {
                         const option = document.createElement('option');
                         option.value = theme.name;
-                        option.textContent = theme.name;
+                        option.textContent = (theme.metadata && theme.metadata.name) || theme.name;
                         selector.appendChild(option);
                     });
                     
@@ -1825,7 +1849,7 @@ export class SettingsManager {
     private show(): void {
         const wasCreated = this.view === null;
         const view = this.createView();
-        this.isVisible = true;
+        this.setVisible(true);
         this.updateBounds();
         const applyShowState = () => {
             view.webContents.executeJavaScript(`

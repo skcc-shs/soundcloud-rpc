@@ -1,0 +1,215 @@
+/**
+ * @name Nord
+ * @author soundcloud-rpc
+ * @version 1.0.0
+ * @description Arctic dark theme based on the Nord palette (https://www.nordtheme.com)
+ */
+
+/* Colors only: layout and fonts stay as SoundCloud ships them. Applied in both dark and light mode. */
+.theme-dark,
+.theme-light {
+    /* Core surfaces */
+    --surface-color: #2e3440 !important;
+    --surface-rgb: 46, 52, 64 !important;
+    --primary-color: #eceff4 !important;
+    --primary-rgb: 236, 239, 244 !important;
+    --secondary-color: #d8dee9 !important;
+    --secondary-rgb: 216, 222, 233 !important;
+    --highlight-color: #3b4252 !important;
+    --highlight-rgb: 59, 66, 82 !important;
+    --link-color: #81a1c1 !important;
+    --link-rgb: 129, 161, 193 !important;
+    --overlay-color: rgba(236, 239, 244, 0.08) !important;
+    --overlay-rgb: 236, 239, 244, 0.08 !important;
+    --imageBorder-color: rgba(236, 239, 244, 0.05) !important;
+    --imageBorder-rgb: 236, 239, 244, 0.05 !important;
+
+    /* Accents */
+    --artist-color: #b48ead !important;
+    --artist-rgb: 180, 142, 173 !important;
+    --artist-pro-color: #ebcb8b !important;
+    --artist-pro-rgb: 235, 203, 139 !important;
+    --artist-surface-color: #4c566a !important;
+    --artist-surface-rgb: 76, 86, 106 !important;
+    --artist-pro-surface-color: #4c566a !important;
+    --artist-pro-surface-rgb: 76, 86, 106 !important;
+
+    /* Support */
+    --support-bg-color: #88c0d0 !important;
+    --support-bg-rgb: 136, 192, 208 !important;
+    --support-text-color: #2e3440 !important;
+    --support-text-rgb: 46, 52, 64 !important;
+    --support-hover-bg-color: #8fbcbb !important;
+    --support-hover-bg-rgb: 143, 188, 187 !important;
+    --support-hover-text-color: #2e3440 !important;
+    --support-hover-text-rgb: 46, 52, 64 !important;
+
+    /* Background layers */
+    --background-surface-color: #292e39 !important;
+    --background-highlight-color: #3b4252 !important;
+    --background-dark-color: #242933 !important;
+    --background-base: #2e3440 !important;
+    --background-surface: #292e39 !important;
+    --text-base: #eceff4 !important;
+
+    /* Fonts */
+    --font-light-color: #eceff4 !important;
+    --font-dark-color: #242933 !important;
+    --font-special-color: #88c0d0 !important;
+    --font-error-color: #bf616a !important;
+    --font-primary-color: #eceff4 !important;
+    --font-secondary-color: #d8dee9 !important;
+    --font-link-color: #81a1c1 !important;
+
+    /* Buttons */
+    --button-light-background-color: #eceff4 !important;
+    --button-light-font-color: #242933 !important;
+    --button-dark-background-color: #3b4252 !important;
+    --button-dark-font-color: #eceff4 !important;
+    --button-special-background-color: #88c0d0 !important;
+    --button-special-font-color: #2e3440 !important;
+    --button-focused-box-shadow: 0 0 0 2px #88c0d0 inset !important;
+
+    --button-primary-background-color: #eceff4 !important;
+    --button-primary-font-color: #242933 !important;
+    --button-primary-hover-font-color: rgba(36, 41, 51, 0.7) !important;
+    --button-primary-disabled-background-color: #7b88a1 !important;
+    --button-primary-disabled-font-color: #242933 !important;
+    --button-primary-selected-background-color: #3b4252 !important;
+    --button-primary-selected-font-color: #eceff4 !important;
+    --button-primary-selected-hover-font-color: rgba(236, 239, 244, 0.6) !important;
+    --button-primary-selected-active-font-color: #eceff4 !important;
+
+    --button-secondary-background-color: #3b4252 !important;
+    --button-secondary-font-color: #eceff4 !important;
+    --button-secondary-hover-font-color: rgba(236, 239, 244, 0.6) !important;
+    --button-secondary-selected-background-color: #3b4252 !important;
+    --button-secondary-selected-font-color: #88c0d0 !important;
+    --button-secondary-selected-hover-font-color: rgba(136, 192, 208, 0.6) !important;
+
+    --button-tertiary-background-color: #292e39 !important;
+    --button-tertiary-font-color: #eceff4 !important;
+    --button-tertiary-selected-font-color: #88c0d0 !important;
+
+    /* Links */
+    --link-standard-color: #81a1c1 !important;
+    --link-standard-focus-box-shadow: 0 0 0 2px #81a1c1 !important;
+    --link-standard-hover-color: #81a1c1 !important;
+    --link-primary-color: #eceff4 !important;
+    --link-primary-focus-box-shadow: 0 0 0 2px #81a1c1 !important;
+    --link-secondary-color: #d8dee9 !important;
+
+    /* Inputs */
+    --input-default-background-color: #3b4252 !important;
+    --input-default-font-color: #eceff4 !important;
+    --input-placeholder-font-color: #7b88a1 !important;
+    --input-focused-border-color: #88c0d0 !important;
+
+    /* Toggles and checkboxes */
+    --toggle-focused-box-shadow: 0 0 0 2px #88c0d0 !important;
+    --toggle-on-body-color: #88c0d0 !important;
+    --toggle-on-handle-color: #242933 !important;
+    --toggle-off-body-color: #7b88a1 !important;
+    --toggle-off-handle-color: #242933 !important;
+    --checkbox-checked-background-color: #88c0d0 !important;
+    --checkbox-checked-border-color: #88c0d0 !important;
+
+    /* Status */
+    --special-color: #88c0d0 !important;
+    --special-rgb: 136, 192, 208 !important;
+    --success-color: #a3be8c !important;
+    --success-rgb: 163, 190, 140 !important;
+    --error-color: #bf616a !important;
+    --error-rgb: 191, 97, 106 !important;
+}
+
+body,
+.l-container,
+.l-content {
+    background-color: #2e3440 !important;
+}
+
+.header,
+.header__inner {
+    background-color: #292e39 !important;
+}
+
+.playControls__bg,
+.playControls__inner {
+    background-color: #292e39 !important;
+    border-top-color: #3b4252 !important;
+}
+
+/* Newer SoundCloud pages (track pages, sidebar modules) are Material UI and read these instead. */
+.mui-theme-dark,
+.mui-theme-light {
+    --mui-palette-background-default: #2e3440 !important;
+    --mui-palette-background-defaultChannel: 46 52 64 !important;
+    --mui-palette-background-paper: #2e3440 !important;
+    --mui-palette-background-paperChannel: 46 52 64 !important;
+    --mui-palette-background-tonal: #292e39 !important;
+    --mui-palette-background-dark: #292e39 !important;
+    --mui-palette-background-darkChannel: 41 46 57 !important;
+    --mui-palette-background-low: #3b4252 !important;
+    --mui-palette-background-mid: #3b4252 !important;
+    --mui-palette-background-high: #4c566a !important;
+    --mui-palette-background-contrast: #eceff4 !important;
+    --mui-palette-background-selected: rgba(236, 239, 244, 0.15) !important;
+    --mui-palette-background-selectedHover: rgba(236, 239, 244, 0.1) !important;
+    --mui-palette-common-background: #242933 !important;
+    --mui-palette-common-backgroundChannel: 36 41 51 !important;
+
+    --mui-palette-text-primary: #eceff4 !important;
+    --mui-palette-text-primaryChannel: 236 239 244 !important;
+    --mui-palette-text-secondary: #d8dee9 !important;
+    --mui-palette-text-secondaryChannel: 216 222 233 !important;
+    --mui-palette-text-disabled: #7b88a1 !important;
+
+    --mui-palette-primary-main: #eceff4 !important;
+    --mui-palette-primary-mainChannel: 236 239 244 !important;
+    --mui-palette-primary-contrastText: #242933 !important;
+    --mui-palette-primary-contrastTextChannel: 36 41 51 !important;
+    --mui-palette-primary-hover: rgba(236, 239, 244, 0.16) !important;
+    --mui-palette-secondary-main: #d8dee9 !important;
+    --mui-palette-secondary-mainChannel: 216 222 233 !important;
+    --mui-palette-secondary-outlinedBorder: #4c566a !important;
+
+    --mui-palette-brand-main: #88c0d0 !important;
+    --mui-palette-brand-mainChannel: 136 192 208 !important;
+    --mui-palette-brand-contrastText: #2e3440 !important;
+    --mui-palette-brand-contrastTextChannel: 46 52 64 !important;
+    --mui-palette-link-main: #81a1c1 !important;
+    --mui-palette-link-mainChannel: 129 161 193 !important;
+    --mui-palette-link-light: #81a1c1 !important;
+    --mui-palette-artist-main: #b48ead !important;
+    --mui-palette-artist-mainChannel: 180 142 173 !important;
+    --mui-palette-pro-main: #ebcb8b !important;
+    --mui-palette-pro-mainChannel: 235 203 139 !important;
+
+    --mui-palette-border-main: rgba(236, 239, 244, 0.16) !important;
+    --mui-palette-border-mainChannel: 236 239 244 !important;
+    --mui-palette-border-strong: rgba(236, 239, 244, 0.24) !important;
+    --mui-palette-border-subtle: rgba(236, 239, 244, 0.08) !important;
+
+    --mui-palette-action-active: #eceff4 !important;
+    --mui-palette-action-activeChannel: 236 239 244 !important;
+    --mui-palette-action-hover: rgba(236, 239, 244, 0.06) !important;
+    --mui-palette-action-selected: rgba(236, 239, 244, 0.16) !important;
+    --mui-palette-action-selectedChannel: 236 239 244 !important;
+    --mui-palette-action-focus: rgba(236, 239, 244, 0.12) !important;
+    --mui-palette-action-secondary: #d8dee9 !important;
+
+    --mui-palette-components-appBar-defaultFill: #3b4252 !important;
+    --mui-palette-components-input-standard-enabledBorder: #4c566a !important;
+    --mui-palette-components-chip-defaultEnabledBorder: #4c566a !important;
+    --mui-palette-components-tooltip-fill: #3b4252 !important;
+    --mui-palette-components-tooltip-border: #4c566a !important;
+    --mui-palette-contrast-enabledFill: rgba(46, 52, 64, 0.6) !important;
+    --mui-palette-contrast-hoverFill: rgba(46, 52, 64, 0.4) !important;
+    --mui-palette-Slider-primaryTrack: #88c0d0 !important;
+    --mui-palette-Slider-secondaryTrack: #4c566a !important;
+}
+
+::selection {
+    background-color: rgba(136, 192, 208, 0.35);
+}
