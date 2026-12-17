@@ -1,6 +1,6 @@
 {
     "name": "soundcloud-rpc",
-    "version": "0.2.0",
+    "version": "0.2.1",
     "description": "🎵 A SoundCloud Client with Discord Rich Presence, Dark Mode, Last.fm and AdBlock support",
     "author": {
         "name": "Richard Habitzreuter",
@@ -23,7 +23,7 @@
         "build-linux-tar": "tsc && npm run copy-header && electron-builder -l tar.gz"
     },
     "main": "./tsc/main.js",
-    "repository": "https://github.com/richardhbtz/soundcloud-rpc",
+    "repository": "https://github.com/skcc-shs/soundcloud-rpc",
     "build": {
         "appId": "com.richardhbtz.soundcloud-rpc",
         "productName": "SoundCloud",
@@ -31,6 +31,8 @@
         "publish": [
             {
                 "provider": "github",
+                "owner": "skcc-shs",
+                "repo": "soundcloud-rpc",
                 "releaseType": "release"
             }
         ],
