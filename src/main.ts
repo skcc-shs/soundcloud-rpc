@@ -97,10 +97,29 @@ let isQuitting = false;
 let memoryPressureHandlerRegistered = false;
 const devMode = process.argv.includes('--dev');
 const isMac = process.platform === 'darwin';
-const globalUserAgent = isMac
-    ? 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
-    : 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
-const globalPlatformHint = isMac ? '"macOS"' : '"Windows"';
+// Plain Chrome UA without the Electron and app-name tokens. Version and platform come from the
+// running Chromium so the UA header matches navigator.* values; a mismatch is flagged as a bot.
+const chromeMajorVersion = process.versions.chrome.split('.')[0];
+const uaPlatform = isMac
+    ? 'Macintosh; Intel Mac OS X 10_15_7'
+    : process.platform === 'win32'
+      ? 'Windows NT 10.0; Win64; x64'
+      : 'X11; Linux x86_64';
+const globalUserAgent = `Mozilla/5.0 (${uaPlatform}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chromeMajorVersion}.0.0.0 Safari/537.36`;
+
+// Only Accept-Language is forced, because some DOM tweaks match English strings (iframe title, aria-label).
+// Sec-Fetch-* and sec-ch-ua are left to Chromium, which sets them per request type. Forcing
+// navigate/document values on fetch requests makes SoundCloud block the session.
+function applyRequestHeaderOverrides(targetSession: Electron.Session): void {
+    targetSession.webRequest.onBeforeSendHeaders((details, callback) => {
+        callback({
+            requestHeaders: {
+                ...details.requestHeaders,
+                'Accept-Language': 'en-US,en;q=0.9',
+            },
+        });
+    });
+}
 
 app.userAgentFallback = globalUserAgent;
 
@@ -343,35 +362,7 @@ function createBrowserWindow(windowState: any): BrowserWindow {
 
     window.webContents.setUserAgent(globalUserAgent);
 
-    const session = window.webContents.session;
-    session.webRequest.onBeforeSendHeaders((details, callback) => {
-        // bypass header tampering for google &&& apple &&& cobalt endpoints
-        if (
-            details.url.includes('google') ||
-            details.url.includes('icloud') ||
-            details.url.includes('apple') ||
-            details.url.includes('cobalt')
-        ) {
-            callback({ requestHeaders: details.requestHeaders });
-            return;
-        }
-
-        const headers = {
-            ...details.requestHeaders,
-            'Accept-Language': 'en-US,en;q=0.9',
-            Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8',
-            'sec-ch-ua': '"Not_A Brand";v="8", "Chromium";v="120", "Google Chrome";v="120"',
-            'sec-ch-ua-mobile': '?0',
-            'sec-ch-ua-platform': globalPlatformHint, // dynamically set platform hint based on OS
-            'Upgrade-Insecure-Requests': '1',
-            'User-Agent': globalUserAgent, // ensure all requests use same user agent
-            'Sec-Fetch-Site': 'none',
-            'Sec-Fetch-Mode': 'navigate',
-            'Sec-Fetch-User': '?1',
-            'Sec-Fetch-Dest': 'document',
-        };
-        callback({ requestHeaders: headers });
-    });
+    applyRequestHeaderOverrides(window.webContents.session);
 
     return window;
 }
@@ -424,6 +415,26 @@ function adjustContentViews() {
     });
 
     updateDialogBounds(mainWindow);
+}
+
+// SoundCloud lays out its pages at a fixed 960 CSS px. A narrower view gets a horizontal
+// scrollbar, so the page slides left and right on trackpad scroll. The allowance covers a
+// classic vertical scrollbar (8px on macOS, up to 17px on Windows).
+const SOUNDCLOUD_LAYOUT_WIDTH = 960;
+const SCROLLBAR_ALLOWANCE = 20;
+
+function updateMinimumWindowWidth() {
+    if (!mainWindow || !contentView) return;
+
+    const zoomFactor = contentView.webContents.getZoomFactor();
+    const minWidth = Math.ceil(SOUNDCLOUD_LAYOUT_WIDTH * zoomFactor) + SCROLLBAR_ALLOWANCE;
+    const [, minHeight] = mainWindow.getMinimumSize();
+    mainWindow.setMinimumSize(minWidth, minHeight);
+
+    const [width, height] = mainWindow.getSize();
+    if (width < minWidth && !mainWindow.isMaximized() && !mainWindow.isFullScreen()) {
+        mainWindow.setSize(minWidth, height);
+    }
 }
 
 function setupWindowControls() {
@@ -560,7 +571,7 @@ async function init() {
     if (process.platform === 'darwin') setupDarwinMenu();
     else Menu.setApplicationMenu(null);
 
-    const windowState = windowStateManager({ defaultWidth: 800, defaultHeight: 800 });
+    const windowState = windowStateManager({ defaultWidth: 1000, defaultHeight: 800 });
     mainWindow = createBrowserWindow(windowState);
 
     windowState.manage(mainWindow);
@@ -630,6 +641,7 @@ async function init() {
         height: mainWindow.getBounds().height - 32,
     });
     contentView.setAutoResize({ width: true, height: true });
+    updateMinimumWindowWidth();
 
     contentView.webContents.setUserAgent(globalUserAgent);
 
@@ -723,34 +735,7 @@ async function init() {
     });
 
     // Configure session
-    const session = contentView.webContents.session;
-    session.webRequest.onBeforeSendHeaders((details, callback) => {
-        // bypass header tampering for google &&& apple &&& cobalt endpoints
-        if (
-            details.url.includes('google') ||
-            details.url.includes('icloud') ||
-            details.url.includes('apple') ||
-            details.url.includes('cobalt')
-        ) {
-            callback({ requestHeaders: details.requestHeaders });
-            return;
-        }
-        const headers = {
-            ...details.requestHeaders,
-            'Accept-Language': 'en-US,en;q=0.9',
-            Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8',
-            'sec-ch-ua': '"Not_A Brand";v="8", "Chromium";v="120", "Google Chrome";v="120"',
-            'sec-ch-ua-mobile': '?0',
-            'sec-ch-ua-platform': globalPlatformHint, // dynamically set platform hint based on OS
-            'Upgrade-Insecure-Requests': '1',
-            'User-Agent': globalUserAgent, // ensure all requests use the same user agent
-            'Sec-Fetch-Site': 'none',
-            'Sec-Fetch-Mode': 'navigate',
-            'Sec-Fetch-User': '?1',
-            'Sec-Fetch-Dest': 'document',
-        };
-        callback({ requestHeaders: headers });
-    });
+    applyRequestHeaderOverrides(contentView.webContents.session);
 
     // Apply initial settings
     await proxyService.apply();
@@ -856,6 +841,7 @@ async function init() {
 
             // Reapply saved UI scale after page reload
             contentView.webContents.setZoomFactor(store.get('uiScale', 1) as number);
+            updateMinimumWindowWidth();
 
             // Inject audio monitoring script
             await contentView.webContents.executeJavaScript(audioMonitorScript);
@@ -912,6 +898,7 @@ async function init() {
             }
         } else if (key === 'uiScale') {
             if (contentView) contentView.webContents.setZoomFactor(data.value);
+            updateMinimumWindowWidth();
         } else if (key === 'autoUpdaterEnabled') {
             if (data.value) {
                 setupUpdater();
@@ -1346,16 +1333,19 @@ function initializeShortcuts() {
         if (!contentView) return;
         const zoomLevel = contentView.webContents.getZoomLevel();
         contentView.webContents.setZoomLevel(Math.min(zoomLevel + 1, 9));
+        updateMinimumWindowWidth();
     });
 
     shortcutService.register('zoomOut', 'CommandOrControl+-', 'Zoom Out', () => {
         if (!contentView) return;
         const zoomLevel = contentView.webContents.getZoomLevel();
         contentView.webContents.setZoomLevel(Math.max(zoomLevel - 1, -9));
+        updateMinimumWindowWidth();
     });
 
     shortcutService.register('zoomReset', 'CommandOrControl+0', 'Reset Zoom', () => {
         if (contentView) contentView.webContents.setZoomLevel(0);
+        updateMinimumWindowWidth();
     });
 
     shortcutService.register('goBack', 'CommandOrControl+B', 'Go Back', () => {
