@@ -33,11 +33,11 @@ macOS use. Changes here are not sent upstream.
 Download the `.dmg` from the [releases](https://github.com/skcc-shs/soundcloud-rpc/releases) page and drag the app to
 `/Applications`.
 
-The build is not signed with an Apple Developer certificate, so macOS blocks the first launch. Remove the quarantine
-flag once after installing:
+The build is not signed with an Apple Developer certificate, so macOS blocks the first launch. Clear the quarantine flag
+once after installing. The full path matters: a Python `xattr` earlier in `PATH` does not support `-r`.
 
 ```
-xattr -dr com.apple.quarantine /Applications/SoundCloud.app
+/usr/bin/xattr -cr /Applications/SoundCloud.app
 ```
 
 ## Usage
