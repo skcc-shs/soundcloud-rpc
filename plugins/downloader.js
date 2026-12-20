@@ -1,7 +1,7 @@
 /**
  * @name Downloader
  * @author soundcloud-rpc
- * @version 1.0.0
+ * @version 1.0.1
  * @description Download a single track, or a whole playlist/album as one zip, from SoundCloud's own streams. DRM-protected and preview-only tracks are skipped.
  * @license MIT
  */
@@ -181,6 +181,9 @@ function page() {
     var SEGMENT_PARALLEL = 6;
     // A zip is built in memory, so long playlists are split into parts of about this size.
     var PART_LIMIT = 1024 * 1024 * 1024;
+    // A rate-limited (429) or failing (5xx, network) request is retried this many times with growing waits.
+    var MAX_RETRIES = 6;
+    var MAX_PACE_MS = 4000;
 
     var ko = /^ko/i.test(navigator.language || '');
     var T = ko
@@ -192,6 +195,19 @@ function page() {
               confirm: function (name, n) {
                   return '"' + name + '" ' + n + '곡을 zip으로 받을까요?';
               },
+              confirmFolder: function (name, n, folder) {
+                  return '"' + name + '" ' + n + '곡을 "' + folder + '" 폴더에 저장할까요? 이미 있는 곡은 건너뜁니다.';
+              },
+              chooseFolder: '저장 폴더 지정…',
+              clearFolder: '폴더 지정 해제',
+              folderNone: '저장 폴더 없음 · 매번 저장 창이 뜹니다',
+              folderSet: function (name) {
+                  return '저장 폴더: ' + name;
+              },
+              folderDenied:
+                  '폴더를 쓸 수 없습니다. 홈·다운로드·문서 폴더 자체는 지정할 수 없으니 그 안에 하위 폴더를 만들어 고르세요',
+              folderLost: '저장 폴더에 접근할 수 없어 저장 창으로 대신합니다',
+              skippedExisting: '이미 있음',
               start: '시작',
               cancel: '취소',
               reallyCancel: '정말 취소?',
@@ -203,6 +219,10 @@ function page() {
               failed: '실패',
               cancelled: '취소됨',
               busy: '이미 다운로드가 진행 중입니다',
+              throttled: function (seconds) {
+                  return '요청 제한에 걸려 ' + seconds + '초 뒤 다시 시도합니다…';
+              },
+              retrying: '실패한 곡 다시 시도',
               nothing: '재생 중인 곡이 없습니다',
               drm: 'DRM 보호 스트림',
               preview: '미리듣기만 제공됨',
@@ -219,6 +239,21 @@ function page() {
               confirm: function (name, n) {
                   return 'Download "' + name + '" (' + n + ' tracks) as a zip?';
               },
+              confirmFolder: function (name, n, folder) {
+                  return (
+                      'Save "' + name + '" (' + n + ' tracks) into "' + folder + '"? Tracks already there are skipped.'
+                  );
+              },
+              chooseFolder: 'Choose save folder…',
+              clearFolder: 'Forget save folder',
+              folderNone: 'No save folder · a save dialog opens each time',
+              folderSet: function (name) {
+                  return 'Save folder: ' + name;
+              },
+              folderDenied:
+                  'That folder cannot be used. Home, Downloads and Documents themselves are not allowed; pick a subfolder',
+              folderLost: 'The save folder is not accessible; using the save dialog instead',
+              skippedExisting: 'already there',
               start: 'Start',
               cancel: 'Cancel',
               reallyCancel: 'Really cancel?',
@@ -230,6 +265,10 @@ function page() {
               failed: 'Failed',
               cancelled: 'Cancelled',
               busy: 'A download is already running',
+              throttled: function (seconds) {
+                  return 'Rate limited, retrying in ' + seconds + 's…';
+              },
+              retrying: 'Retrying failed tracks',
               nothing: 'Nothing is playing',
               drm: 'DRM-protected stream',
               preview: 'preview only',
@@ -294,13 +333,62 @@ function page() {
         return m ? { Authorization: 'OAuth ' + decodeURIComponent(m[1]) } : {};
     }
 
+    // ---- retries ----
+
+    // Delay added before each playlist track. It grows whenever SoundCloud answers 429.
+    var pace = 0;
+    var onThrottle = null;
+
+    function sleep(ms, signal) {
+        return new Promise(function (resolve, reject) {
+            if (signal && signal.aborted) {
+                reject(new Error(T.cancelled));
+                return;
+            }
+            function onAbort() {
+                clearTimeout(timer);
+                reject(new Error(T.cancelled));
+            }
+            var timer = setTimeout(function () {
+                if (signal) signal.removeEventListener('abort', onAbort);
+                resolve();
+            }, ms);
+            if (signal) signal.addEventListener('abort', onAbort, { once: true });
+        });
+    }
+
+    async function fetchRetry(url, options, signal) {
+        for (var attempt = 0; ; attempt++) {
+            var res = null;
+            var failure = null;
+            try {
+                res = await fetch(url, Object.assign({}, options, { signal: signal }));
+            } catch (error) {
+                if (signal && signal.aborted) throw error;
+                failure = error;
+            }
+            var retryable = !res || res.status === 429 || res.status >= 500;
+            if (!retryable) return res;
+            if (attempt >= MAX_RETRIES) {
+                if (res) return res;
+                throw failure;
+            }
+            if (res && res.status === 429) pace = Math.min(MAX_PACE_MS, Math.max(500, pace * 2));
+            var asked = res ? Number(res.headers.get('retry-after')) : 0;
+            var wait = asked > 0 ? Math.min(asked * 1000, 60000) : Math.min(2000 * Math.pow(2, attempt), 30000);
+            wait += Math.floor(Math.random() * 500);
+            if (onThrottle) onThrottle(Math.ceil(wait / 1000));
+            await sleep(wait, signal);
+        }
+    }
+
     async function api(path, params, signal) {
         var url = new URL(path, API);
         Object.keys(params || {}).forEach(function (key) {
             url.searchParams.set(key, params[key]);
         });
         url.searchParams.set('client_id', await getClientId());
-        var res = await fetch(url.toString(), { headers: authHeaders(), signal: signal });
+        var res = await fetchRetry(url.toString(), { headers: authHeaders() }, signal);
         if (!res.ok) throw new Error('API HTTP ' + res.status);
         return res.json();
     }
@@ -330,6 +418,13 @@ function page() {
 
     // ---- streams ----
 
+    // A failure that retrying cannot fix.
+    function permanent(message) {
+        var error = new Error(message);
+        error.permanent = true;
+        return error;
+    }
+
     function candidates(track) {
         var all = (track.media || {}).transcodings || [];
         var open = all.filter(function (t) {
@@ -340,15 +435,15 @@ function page() {
             var encrypted = all.some(function (t) {
                 return /encrypted/.test((t.format || {}).protocol || '');
             });
-            if (encrypted) throw new Error(T.drm);
+            if (encrypted) throw permanent(T.drm);
             if (
                 all.some(function (t) {
                     return t.snipped;
                 })
             ) {
-                throw new Error(T.preview);
+                throw permanent(T.preview);
             }
-            throw new Error(T.noStream);
+            throw permanent(T.noStream);
         }
         // Most compatible file first: a plain mp3, then mp3 segments, then AAC, then the rest.
         function score(t) {
@@ -393,17 +488,17 @@ function page() {
     }
 
     async function fetchBuffer(url, signal) {
-        var res = await fetch(url, { signal: signal });
+        var res = await fetchRetry(url, {}, signal);
         if (!res.ok) throw new Error('HTTP ' + res.status);
         return res.arrayBuffer();
     }
 
     async function fetchHls(url, signal, onProgress) {
-        var res = await fetch(url, { signal: signal });
+        var res = await fetchRetry(url, {}, signal);
         if (!res.ok) throw new Error('HTTP ' + res.status);
         var playlist = parsePlaylist(await res.text(), res.url || url);
         if (playlist.variant) return fetchHls(playlist.variant, signal, onProgress);
-        if (playlist.encrypted) throw new Error(T.drm);
+        if (playlist.encrypted) throw permanent(T.drm);
         if (!playlist.urls.length) throw new Error(T.noStream);
 
         var parts = new Array(playlist.urls.length);
@@ -476,6 +571,416 @@ function page() {
         throw lastError || new Error(T.noStream);
     }
 
+    // ---- tags and cover art ----
+
+    function bytesOf(text) {
+        return new TextEncoder().encode(String(text));
+    }
+
+    function joinBytes(list) {
+        var total = 0;
+        list.forEach(function (item) {
+            total += item.length;
+        });
+        var out = new Uint8Array(total);
+        var at = 0;
+        list.forEach(function (item) {
+            out.set(item, at);
+            at += item.length;
+        });
+        return out;
+    }
+
+    function u32(value) {
+        return new Uint8Array([(value >>> 24) & 255, (value >>> 16) & 255, (value >>> 8) & 255, value & 255]);
+    }
+
+    function imageMime(bytes) {
+        return bytes[0] === 0x89 && bytes[1] === 0x50 ? 'image/png' : 'image/jpeg';
+    }
+
+    // "Artist - Title" is how most uploads are named; the account name is only a fallback.
+    function describe(track, list, position) {
+        var raw = String(track.title || 'track ' + track.id).trim();
+        var published = (track.publisher_metadata || {}).artist;
+        var artist = published || '';
+        var title = raw;
+        var cut = raw.indexOf(' - ');
+        if (cut > 0 && cut < raw.length - 3) {
+            if (!artist) artist = raw.slice(0, cut).trim();
+            title = raw.slice(cut + 3).trim();
+        }
+        if (!artist) artist = (track.user || {}).username || '';
+
+        var isAlbum = Boolean(list && (list.is_album || /album|ep|single|compilation/.test(list.set_type || '')));
+        var date = track.release_date || track.display_date || track.created_at || '';
+        return {
+            title: title,
+            artist: artist,
+            album: isAlbum ? list.title || '' : (track.publisher_metadata || {}).album_title || '',
+            genre: track.genre || '',
+            year: /^\d{4}/.test(date) ? date.slice(0, 4) : '',
+            track: isAlbum ? position : 0,
+            total: isAlbum ? list.tracks.length : 0,
+            artUrl: track.artwork_url || (list && list.artwork_url) || (track.user || {}).avatar_url || '',
+            art: null,
+        };
+    }
+
+    var artCache = {};
+    async function fetchArt(url, signal) {
+        if (!url) return null;
+        var big = url.replace(/-(large|t\d+x\d+|badge|small|tiny|crop|original)\./, '-t500x500.');
+        if (!(big in artCache)) {
+            artCache[big] = fetchBuffer(big, signal)
+                .then(function (buffer) {
+                    return new Uint8Array(buffer);
+                })
+                .catch(function () {
+                    return null;
+                });
+        }
+        return artCache[big];
+    }
+
+    // ID3v2.3 header for mp3.
+    function id3Tag(meta) {
+        function frame(id, body) {
+            return joinBytes([bytesOf(id), u32(body.length), new Uint8Array(2), body]);
+        }
+        function text(id, value) {
+            if (!value) return new Uint8Array(0);
+            var s = String(value);
+            var body = new Uint8Array(3 + s.length * 2);
+            body.set([1, 0xff, 0xfe]);
+            for (var i = 0; i < s.length; i++) {
+                var code = s.charCodeAt(i);
+                body[3 + i * 2] = code & 255;
+                body[4 + i * 2] = code >> 8;
+            }
+            return frame(id, body);
+        }
+        var frames = [
+            text('TIT2', meta.title),
+            text('TPE1', meta.artist),
+            text('TALB', meta.album),
+            text('TCON', meta.genre),
+            text('TYER', meta.year),
+            text('TRCK', meta.track ? meta.track + (meta.total ? '/' + meta.total : '') : ''),
+        ];
+        if (meta.art) {
+            frames.push(
+                frame(
+                    'APIC',
+                    joinBytes([new Uint8Array([0]), bytesOf(imageMime(meta.art)), new Uint8Array([0, 3, 0]), meta.art]),
+                ),
+            );
+        }
+        var body = joinBytes(frames);
+        var size = body.length;
+        var header = new Uint8Array([
+            0x49,
+            0x44,
+            0x33,
+            3,
+            0,
+            0,
+            (size >> 21) & 127,
+            (size >> 14) & 127,
+            (size >> 7) & 127,
+            size & 127,
+        ]);
+        return joinBytes([header, body]);
+    }
+
+    function tagMp3(parts, meta) {
+        var first = new Uint8Array(parts[0]);
+        // Drop a tag the stream already starts with, so there is exactly one.
+        if (first.length > 10 && first[0] === 0x49 && first[1] === 0x44 && first[2] === 0x33) {
+            var skip =
+                10 + ((first[6] & 127) << 21) + ((first[7] & 127) << 14) + ((first[8] & 127) << 7) + (first[9] & 127);
+            if (skip < first.length) first = first.subarray(skip);
+        }
+        return [id3Tag(meta), first].concat(parts.slice(1));
+    }
+
+    function mp4Box(type, payloads) {
+        var name = new Uint8Array(4);
+        for (var i = 0; i < 4; i++) name[i] = type.charCodeAt(i) & 255;
+        var body = joinBytes(payloads);
+        return joinBytes([u32(body.length + 8), name, body]);
+    }
+
+    function mp4Boxes(data, start, end) {
+        var view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+        var list = [];
+        while (start + 8 <= end) {
+            var size = view.getUint32(start);
+            var header = 8;
+            if (size === 1) {
+                size = view.getUint32(start + 8) * 4294967296 + view.getUint32(start + 12);
+                header = 16;
+            } else if (size === 0) {
+                size = end - start;
+            }
+            if (size < header || start + size > end) break;
+            list.push({
+                type: String.fromCharCode(data[start + 4], data[start + 5], data[start + 6], data[start + 7]),
+                start: start,
+                body: start + header,
+                end: start + size,
+            });
+            start += size;
+        }
+        return list;
+    }
+
+    function mp4Tags(meta) {
+        function item(type, kind, payload) {
+            return mp4Box(type, [mp4Box('data', [u32(kind), u32(0), payload])]);
+        }
+        var items = [];
+        if (meta.title) items.push(item('©nam', 1, bytesOf(meta.title)));
+        if (meta.artist) items.push(item('©ART', 1, bytesOf(meta.artist)));
+        if (meta.album) items.push(item('©alb', 1, bytesOf(meta.album)));
+        if (meta.genre) items.push(item('©gen', 1, bytesOf(meta.genre)));
+        if (meta.year) items.push(item('©day', 1, bytesOf(meta.year)));
+        if (meta.track) {
+            items.push(
+                item(
+                    'trkn',
+                    0,
+                    new Uint8Array([0, 0, meta.track >> 8, meta.track & 255, meta.total >> 8, meta.total & 255, 0, 0]),
+                ),
+            );
+        }
+        if (meta.art) items.push(item('covr', imageMime(meta.art) === 'image/png' ? 14 : 13, meta.art));
+        var handler = mp4Box('hdlr', [u32(0), u32(0), bytesOf('mdir'), bytesOf('appl'), new Uint8Array(9)]);
+        return mp4Box('udta', [mp4Box('meta', [u32(0), handler, mp4Box('ilst', items)])]);
+    }
+
+    // SoundCloud's AAC arrives as fragmented MP4, which many players and every tagger
+    // handle badly. Rebuild it as a plain M4A (one sample table, audio in one mdat) and
+    // add the tags. Returns null for anything that is not a single-track AAC stream.
+    function remuxM4a(parts, meta) {
+        var data = joinBytes(
+            parts.map(function (part) {
+                return new Uint8Array(part);
+            }),
+        );
+        var view = new DataView(data.buffer);
+        function child(parent, type) {
+            return mp4Boxes(data, parent.body, parent.end).filter(function (box) {
+                return box.type === type;
+            })[0];
+        }
+        function copy(box) {
+            return data.slice(box.start, box.end);
+        }
+        // Patch the duration field of a copied mvhd/tkhd/mdhd, whose layout depends on the version.
+        function withDuration(box, value, skipFields) {
+            var out = copy(box);
+            var patch = new DataView(out.buffer);
+            var header = box.body - box.start;
+            if (out[header] === 1) {
+                var at64 = header + 4 + 16 + skipFields * 4;
+                patch.setUint32(at64, Math.floor(value / 4294967296));
+                patch.setUint32(at64 + 4, value >>> 0);
+            } else {
+                patch.setUint32(header + 4 + 8 + skipFields * 4, value >>> 0);
+            }
+            return out;
+        }
+
+        var top = mp4Boxes(data, 0, data.length);
+        var moov = top.filter(function (box) {
+            return box.type === 'moov';
+        })[0];
+        if (!moov) return null;
+        var traks = mp4Boxes(data, moov.body, moov.end).filter(function (box) {
+            return box.type === 'trak';
+        });
+        if (traks.length !== 1) return null;
+        var trak = traks[0];
+        var mvhd = child(moov, 'mvhd');
+        var tkhd = child(trak, 'tkhd');
+        var mdia = child(trak, 'mdia');
+        var mdhd = mdia && child(mdia, 'mdhd');
+        var hdlr = mdia && child(mdia, 'hdlr');
+        var minf = mdia && child(mdia, 'minf');
+        var stbl = minf && child(minf, 'stbl');
+        var stsd = stbl && child(stbl, 'stsd');
+        if (!mvhd || !tkhd || !mdhd || !hdlr || !stsd) return null;
+        if (String.fromCharCode.apply(null, data.subarray(stsd.body + 12, stsd.body + 16)) !== 'mp4a') return null;
+
+        var mediaScale = view.getUint32(mdhd.body + (data[mdhd.body] === 1 ? 20 : 12));
+        var movieScale = view.getUint32(mvhd.body + (data[mvhd.body] === 1 ? 20 : 12));
+        var mvex = child(moov, 'mvex');
+        var trex = mvex && child(mvex, 'trex');
+        var trexDuration = trex ? view.getUint32(trex.body + 12) : 0;
+        var trexSize = trex ? view.getUint32(trex.body + 16) : 0;
+
+        var sizes = [];
+        var durations = [];
+        var chunks = [];
+        for (var t = 0; t < top.length; t++) {
+            if (top[t].type !== 'moof') continue;
+            var moof = top[t];
+            var trafs = mp4Boxes(data, moof.body, moof.end).filter(function (box) {
+                return box.type === 'traf';
+            });
+            for (var f = 0; f < trafs.length; f++) {
+                var tfhd = child(trafs[f], 'tfhd');
+                if (!tfhd) return null;
+                var flags = view.getUint32(tfhd.body) & 0xffffff;
+                var p = tfhd.body + 8;
+                var base = moof.start;
+                var defaultDuration = trexDuration;
+                var defaultSize = trexSize;
+                if (flags & 0x1) {
+                    base = view.getUint32(p) * 4294967296 + view.getUint32(p + 4);
+                    p += 8;
+                }
+                if (flags & 0x2) p += 4;
+                if (flags & 0x8) {
+                    defaultDuration = view.getUint32(p);
+                    p += 4;
+                }
+                if (flags & 0x10) defaultSize = view.getUint32(p);
+
+                var next = -1;
+                var truns = mp4Boxes(data, trafs[f].body, trafs[f].end).filter(function (box) {
+                    return box.type === 'trun';
+                });
+                for (var r = 0; r < truns.length; r++) {
+                    var runFlags = view.getUint32(truns[r].body) & 0xffffff;
+                    var count = view.getUint32(truns[r].body + 4);
+                    var q = truns[r].body + 8;
+                    var offset = next;
+                    if (runFlags & 0x1) {
+                        offset = base + view.getInt32(q);
+                        q += 4;
+                    }
+                    if (offset < 0) return null;
+                    if (runFlags & 0x4) q += 4;
+                    var length = 0;
+                    for (var s = 0; s < count; s++) {
+                        var duration = defaultDuration;
+                        var size = defaultSize;
+                        if (runFlags & 0x100) {
+                            duration = view.getUint32(q);
+                            q += 4;
+                        }
+                        if (runFlags & 0x200) {
+                            size = view.getUint32(q);
+                            q += 4;
+                        }
+                        if (runFlags & 0x400) q += 4;
+                        if (runFlags & 0x800) q += 4;
+                        sizes.push(size);
+                        durations.push(duration);
+                        length += size;
+                    }
+                    if (offset + length > data.length) return null;
+                    chunks.push({ offset: offset, length: length, samples: count });
+                    next = offset + length;
+                }
+            }
+        }
+        if (!sizes.length) return null;
+
+        var mediaDuration = 0;
+        var stts = [];
+        durations.forEach(function (duration) {
+            mediaDuration += duration;
+            var last = stts[stts.length - 1];
+            if (last && last[1] === duration) last[0]++;
+            else stts.push([1, duration]);
+        });
+        var stsc = [];
+        chunks.forEach(function (chunk, index) {
+            var last = stsc[stsc.length - 1];
+            if (!last || last[1] !== chunk.samples) stsc.push([index + 1, chunk.samples]);
+        });
+        var movieDuration = Math.round((mediaDuration * movieScale) / mediaScale);
+
+        function table(type, head, rows) {
+            var out = new Uint8Array(4 + head.length * 4 + rows.length * 4);
+            var w = new DataView(out.buffer);
+            head.concat(rows).forEach(function (value, index) {
+                w.setUint32(4 + index * 4, value);
+            });
+            return mp4Box(type, [out]);
+        }
+        function flat(rows) {
+            return [].concat.apply([], rows);
+        }
+        function build(firstChunkOffset) {
+            var at = firstChunkOffset;
+            var offsets = chunks.map(function (chunk) {
+                var here = at;
+                at += chunk.length;
+                return here;
+            });
+            var sampleTable = mp4Box('stbl', [
+                copy(stsd),
+                table('stts', [stts.length], flat(stts)),
+                table(
+                    'stsc',
+                    [stsc.length],
+                    flat(
+                        stsc.map(function (row) {
+                            return [row[0], row[1], 1];
+                        }),
+                    ),
+                ),
+                table('stsz', [0, sizes.length], sizes),
+                table('stco', [offsets.length], offsets),
+            ]);
+            var mediaInfo = mp4Boxes(data, minf.body, minf.end)
+                .filter(function (box) {
+                    return box.type !== 'stbl';
+                })
+                .map(copy);
+            var media = mp4Box('mdia', [
+                withDuration(mdhd, mediaDuration, 1),
+                copy(hdlr),
+                mp4Box('minf', mediaInfo.concat([sampleTable])),
+            ]);
+            // The edit list (encoder delay) is dropped: its length was written for a fragmented file.
+            var track = mp4Box('trak', [withDuration(tkhd, movieDuration, 2), media]);
+            return mp4Box('moov', [withDuration(mvhd, movieDuration, 1), track, mp4Tags(meta)]);
+        }
+
+        var fileType = mp4Box('ftyp', [bytesOf('M4A '), u32(0), bytesOf('M4A mp42isom')]);
+        var audioBytes = chunks.reduce(function (sum, chunk) {
+            return sum + chunk.length;
+        }, 0);
+        var headerSize = fileType.length + build(0).length + 8;
+        var out = new Uint8Array(headerSize + audioBytes);
+        out.set(fileType, 0);
+        out.set(build(headerSize), fileType.length);
+        out.set(u32(audioBytes + 8), headerSize - 8);
+        out.set(bytesOf('mdat'), headerSize - 4);
+        var at = headerSize;
+        chunks.forEach(function (chunk) {
+            out.set(data.subarray(chunk.offset, chunk.offset + chunk.length), at);
+            at += chunk.length;
+        });
+        return [out.buffer];
+    }
+
+    // Formats without a tagger here (wav, flac, ogg, opus) are saved as they came.
+    function tagFile(result, meta) {
+        try {
+            if (result.ext === 'mp3') return tagMp3(result.parts, meta);
+            if (result.ext === 'm4a') return remuxM4a(result.parts, meta) || result.parts;
+        } catch (error) {
+            console.warn('[downloader] Could not tag ' + meta.title + ':', error);
+        }
+        return result.parts;
+    }
+
     // ---- files ----
 
     function safeName(name) {
@@ -487,11 +992,15 @@ function page() {
         return cleaned.slice(0, 150) || 'soundcloud';
     }
 
-    function trackName(track) {
-        var title = track.title || 'track ' + track.id;
-        var artist = (track.publisher_metadata || {}).artist || (track.user || {}).username || '';
-        // Uploaders often already put "Artist - Title" in the title.
-        return safeName(!artist || title.indexOf(' - ') !== -1 ? title : artist + ' - ' + title);
+    function fileName(meta) {
+        return safeName(meta.artist ? meta.artist + ' - ' + meta.title : meta.title);
+    }
+
+    // Fetch the audio, then write title, artist and cover into it.
+    async function fetchTagged(track, meta, signal, onProgress) {
+        var result = await grabTrack(track, signal, onProgress);
+        meta.art = await fetchArt(meta.artUrl, signal);
+        return { parts: tagFile(result, meta), ext: result.ext };
     }
 
     function saveBlob(blob, name) {
@@ -586,6 +1095,94 @@ function page() {
         end.setUint32(12, centralSize, true);
         end.setUint32(16, offset, true);
         return new Blob(chunks.concat(central, [end.buffer]), { type: 'application/zip' });
+    }
+
+    // ---- save folder ----
+
+    // A folder picked once is remembered (the handle lives in IndexedDB), and files are
+    // then written straight into it with no save dialog.
+    var DIR_DB = 'scrpc-downloader';
+
+    function dirStore(mode, action) {
+        return new Promise(function (resolve, reject) {
+            var open = indexedDB.open(DIR_DB, 1);
+            open.onupgradeneeded = function () {
+                open.result.createObjectStore('kv');
+            };
+            open.onerror = function () {
+                reject(open.error);
+            };
+            open.onsuccess = function () {
+                var db = open.result;
+                var tx = db.transaction('kv', mode);
+                var request = action(tx.objectStore('kv'));
+                tx.oncomplete = function () {
+                    db.close();
+                    resolve(request ? request.result : undefined);
+                };
+                tx.onerror = function () {
+                    db.close();
+                    reject(tx.error);
+                };
+            };
+        });
+    }
+
+    async function savedFolder() {
+        try {
+            return (
+                (await dirStore('readonly', function (store) {
+                    return store.get('dir');
+                })) || null
+            );
+        } catch (error) {
+            return null;
+        }
+    }
+
+    // Must start from a click: re-granting access after an app restart needs a user gesture.
+    async function openFolder() {
+        var handle = await savedFolder();
+        if (!handle) return null;
+        try {
+            var access = { mode: 'readwrite' };
+            if ((await handle.queryPermission(access)) === 'granted') return handle;
+            if ((await handle.requestPermission(access)) === 'granted') return handle;
+        } catch (error) {
+            console.warn('[downloader] Save folder permission failed:', error);
+        }
+        return null;
+    }
+
+    async function chooseFolder() {
+        if (typeof window.showDirectoryPicker !== 'function') throw new Error(T.folderDenied);
+        var handle = await window.showDirectoryPicker({ mode: 'readwrite' });
+        await dirStore('readwrite', function (store) {
+            store.put(handle, 'dir');
+        });
+        return handle;
+    }
+
+    function forgetFolder() {
+        return dirStore('readwrite', function (store) {
+            store.delete('dir');
+        });
+    }
+
+    async function writeFile(folder, name, parts) {
+        var file = await folder.getFileHandle(name, { create: true });
+        var writable = await file.createWritable();
+        await writable.write(new Blob(parts));
+        await writable.close();
+    }
+
+    // Names (without extension) already in a folder, so a re-run only fetches what is missing.
+    async function existingNames(folder) {
+        var names = {};
+        for await (var entry of folder.values()) {
+            if (entry.kind === 'file') names[entry.name.replace(/\.[^.]+$/, '').toLowerCase()] = true;
+        }
+        return names;
     }
 
     // ---- progress box ----
@@ -709,22 +1306,33 @@ function page() {
 
     // ---- download flow ----
 
-    async function downloadOne(track, signal) {
-        var name = trackName(track);
+    async function downloadOne(track, signal, folder) {
+        var meta = describe(track, null, 0);
+        var name = fileName(meta);
         show(name, T.button + '…', 0);
-        var result = await grabTrack(track, signal, function (fraction) {
+        var result = await fetchTagged(track, meta, signal, function (fraction) {
             show(null, T.button + '…', fraction);
         });
-        saveBlob(new Blob(result.parts), name + '.' + result.ext);
+        if (folder) await writeFile(folder, name + '.' + result.ext, result.parts);
+        else saveBlob(new Blob(result.parts), name + '.' + result.ext);
     }
 
-    async function downloadList(list, signal) {
+    async function downloadList(list, signal, parentFolder) {
         var listName = list.title || 'playlist';
         var tracks = await hydrate(list.tracks, signal);
         if (!tracks.length) throw new Error(T.empty);
-        if (!(await ask(listName, T.confirm(listName, tracks.length)))) throw new Error(T.cancelled);
+        var question = parentFolder
+            ? T.confirmFolder(listName, tracks.length, parentFolder.name + '/' + safeName(listName))
+            : T.confirm(listName, tracks.length);
+        if (!(await ask(listName, question))) throw new Error(T.cancelled);
 
-        var width = String(tracks.length).length;
+        // With a save folder each track is written as soon as it is done, into a folder named
+        // after the playlist. Without one, everything is zipped in memory and saved at the end.
+        var folder = parentFolder ? await parentFolder.getDirectoryHandle(safeName(listName), { create: true }) : null;
+        var existing = folder ? await existingNames(folder) : {};
+        var skipped = 0;
+
+        var usedNames = {};
         var files = [];
         var bytes = 0;
         var part = 1;
@@ -734,7 +1342,12 @@ function page() {
         function flush(isLast) {
             if (!files.length) return;
             if (isLast && fails.length) {
-                files.push({ name: '_failed.txt', parts: [new TextEncoder().encode(fails.join('\n')).buffer] });
+                var report = fails
+                    .map(function (fail) {
+                        return fail.name + ' — ' + fail.message;
+                    })
+                    .join('\n');
+                files.push({ name: '_failed.txt', parts: [new TextEncoder().encode(report).buffer] });
             }
             var suffix = part > 1 || !isLast ? ' (part ' + part + ')' : '';
             saveBlob(makeZip(files), safeName(listName + suffix) + '.zip');
@@ -743,31 +1356,87 @@ function page() {
             part++;
         }
 
-        for (var i = 0; i < tracks.length; i++) {
-            if (signal.aborted) break;
-            var track = tracks[i];
-            var name = trackName(track);
-            var label = i + 1 + '/' + tracks.length + ' · ' + name;
-            show(null, label, i / tracks.length);
+        function showFails() {
+            var lines = fails.map(function (fail) {
+                return fail.name + ' — ' + fail.message;
+            });
+            toast.fails.textContent = lines.length ? T.failed + ' ' + lines.length + '\n' + lines.join('\n') : '';
+        }
+
+        // Returns null on success, or the failure record.
+        async function attempt(index, prefix) {
+            var track = tracks[index];
+            var meta = describe(track, list, index + 1);
+            var name = fileName(meta);
+            var label = prefix + (index + 1) + '/' + tracks.length + ' · ' + name;
+            show(null, label, index / tracks.length);
+            if (existing[name.toLowerCase()]) {
+                skipped++;
+                return null;
+            }
             try {
-                var result = await grabTrack(track, signal, function (fraction) {
-                    show(null, label, (i + fraction) / tracks.length);
+                if (pace) await sleep(pace, signal);
+                var result = await fetchTagged(track, meta, signal, function (fraction) {
+                    show(null, label, (index + fraction) / tracks.length);
                 });
                 var size = result.parts.reduce(function (sum, p) {
                     return sum + p.byteLength;
                 }, 0);
-                if (bytes && bytes + size > PART_LIMIT) flush(false);
-                var number = String(i + 1).padStart(width, '0');
-                files.push({ name: number + ' - ' + name + '.' + result.ext, parts: result.parts });
-                bytes += size;
+                if (!folder && bytes && bytes + size > PART_LIMIT) flush(false);
+                // Two tracks can share a name; keep both.
+                var unique = name;
+                for (var copyNumber = 2; usedNames[(unique + '.' + result.ext).toLowerCase()]; copyNumber++) {
+                    unique = name + ' (' + copyNumber + ')';
+                }
+                usedNames[(unique + '.' + result.ext).toLowerCase()] = true;
+                if (folder) {
+                    await writeFile(folder, unique + '.' + result.ext, result.parts);
+                } else {
+                    files.push({ name: unique + '.' + result.ext, parts: result.parts });
+                    bytes += size;
+                }
                 saved++;
+                return null;
             } catch (error) {
-                if (signal.aborted) break;
-                fails.push(name + ' — ' + (error && error.message ? error.message : error));
-                toast.fails.textContent = T.failed + ' ' + fails.length + '\n' + fails.join('\n');
+                return {
+                    index: index,
+                    name: name,
+                    message: error && error.message ? error.message : String(error),
+                    permanent: Boolean(error && error.permanent),
+                };
             }
         }
 
+        for (var i = 0; i < tracks.length && !signal.aborted; i++) {
+            var fail = await attempt(i, '');
+            if (fail && !signal.aborted) {
+                fails.push(fail);
+                showFails();
+            }
+        }
+
+        // One more pass over whatever failed for a reason that can clear up (rate limits, network).
+        var again = fails.filter(function (fail) {
+            return !fail.permanent;
+        });
+        if (again.length && !signal.aborted) {
+            try {
+                await sleep(5000, signal);
+            } catch (error) {}
+            for (var j = 0; j < again.length && !signal.aborted; j++) {
+                var second = await attempt(again[j].index, T.retrying + ' ');
+                if (signal.aborted) break;
+                if (second) again[j].message = second.message;
+                else fails.splice(fails.indexOf(again[j]), 1);
+                showFails();
+            }
+        }
+
+        if (folder) {
+            if (signal.aborted) throw new Error(T.cancelled);
+            if (!saved && !skipped) throw new Error(T.empty);
+            return saved + '/' + tracks.length + (skipped ? ' (' + T.skippedExisting + ' ' + skipped + ')' : '');
+        }
         if (saved) {
             show(null, T.zipping, 1);
             flush(true);
@@ -786,13 +1455,22 @@ function page() {
         controller = new AbortController();
         ensureToast();
         toast.fails.textContent = '';
+        pace = 0;
+        onThrottle = function (seconds) {
+            if (toast) toast.msg.textContent = T.throttled(seconds);
+        };
         show(T.button, T.resolving, 0);
         try {
+            // First, while the click still counts as a user gesture.
+            var hadFolder = Boolean(await savedFolder());
+            var folder = hadFolder ? await openFolder() : null;
+            if (hadFolder && !folder) toast.fails.textContent = T.folderLost;
+
             var target = String(url || '').split(/[?#]/)[0];
             var item = await api('/resolve', { url: target }, controller.signal);
             var summary = '';
-            if (item && item.kind === 'track') await downloadOne(item, controller.signal);
-            else if (item && Array.isArray(item.tracks)) summary = await downloadList(item, controller.signal);
+            if (item && item.kind === 'track') await downloadOne(item, controller.signal, folder);
+            else if (item && Array.isArray(item.tracks)) summary = await downloadList(item, controller.signal, folder);
             else throw new Error(T.unsupported);
             busy = false;
             show(null, T.done + (summary ? ' ' + summary : ''), 1);
@@ -847,6 +1525,7 @@ function page() {
     var menu = null;
     var dockButton = kit.button('⬇', T.button, function () {
         menu.toggle();
+        refreshFolderUi();
     });
     menu = kit.panel(
         dockButton,
@@ -857,8 +1536,35 @@ function page() {
             kit.esc(T.nowPlaying) +
             '</button><button class="page">' +
             kit.esc(T.thisPage) +
+            '</button><hr><div class="muted folder"></div><button class="choose">' +
+            kit.esc(T.chooseFolder) +
+            '</button><button class="forget">' +
+            kit.esc(T.clearFolder) +
             '</button>',
     );
+
+    async function refreshFolderUi() {
+        var handle = await savedFolder();
+        menu.root.querySelector('.folder').textContent = handle ? T.folderSet(handle.name) : T.folderNone;
+        menu.root.querySelector('.forget').style.display = handle ? '' : 'none';
+        if (menu.isOpen()) menu.place();
+    }
+    menu.root.querySelector('.choose').addEventListener('click', async function () {
+        try {
+            await chooseFolder();
+        } catch (error) {
+            // Closing the picker is not an error worth reporting.
+            if (!error || error.name !== 'AbortError') show(T.button, T.folderDenied, 0);
+        }
+        refreshFolderUi();
+    });
+    menu.root.querySelector('.forget').addEventListener('click', async function () {
+        try {
+            await forgetFolder();
+        } catch (error) {}
+        refreshFolderUi();
+    });
+    refreshFolderUi();
     menu.root.querySelector('.playing').addEventListener('click', function () {
         menu.close();
         var link = document.querySelector('.playbackSoundBadge__titleLink');
