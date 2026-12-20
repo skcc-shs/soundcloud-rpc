@@ -1,7 +1,7 @@
 /**
  * @name Downloader
  * @author soundcloud-rpc
- * @version 1.0.1
+ * @version 1.0.2
  * @description Download a single track, or a whole playlist/album as one zip, from SoundCloud's own streams. DRM-protected and preview-only tracks are skipped.
  * @license MIT
  */
@@ -218,7 +218,9 @@ function page() {
               done: '완료',
               failed: '실패',
               cancelled: '취소됨',
-              busy: '이미 다운로드가 진행 중입니다',
+              queued: function (n) {
+                  return '대기 중 ' + n + '개 · 지금 것이 끝나면 이어서 받습니다';
+              },
               throttled: function (seconds) {
                   return '요청 제한에 걸려 ' + seconds + '초 뒤 다시 시도합니다…';
               },
@@ -264,7 +266,9 @@ function page() {
               done: 'Done',
               failed: 'Failed',
               cancelled: 'Cancelled',
-              busy: 'A download is already running',
+              queued: function (n) {
+                  return n + ' queued · starts when the current one finishes';
+              },
               throttled: function (seconds) {
                   return 'Rate limited, retrying in ' + seconds + 's…';
               },
@@ -1194,6 +1198,8 @@ function page() {
     var busy = false;
     var minimized = false;
     var cancelArmed = 0;
+    // Downloads requested while one is running wait here and run one after another.
+    var queue = [];
 
     function ensureToast() {
         if (toastHost) return;
@@ -1205,14 +1211,15 @@ function page() {
             kit.css +
             '.panel{width:320px}.bar{height:4px;border-radius:2px;background:rgba(128,128,128,.3);overflow:hidden;margin:8px 0}' +
             '.bar i{display:block;height:100%;width:0;background:#f50}' +
-            '.fails{white-space:pre-wrap;max-height:120px;overflow:auto;margin-top:6px}' +
+            '.fails,.log{white-space:pre-wrap;max-height:120px;overflow:auto;margin-top:6px}' +
             '.min{padding:0 8px;line-height:20px}' +
             '.pill{display:none;border-radius:16px;padding:6px 12px;background:#f50;border-color:#f50;color:#fff;' +
             'font:600 12px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;box-shadow:0 4px 14px rgba(0,0,0,.3)}' +
             '.pill:hover{background:#f50}' +
             '</style><button class="pill"></button>' +
             '<div class="panel"><div class="row"><b class="grow cut title"></b><button class="min">–</button></div>' +
-            '<div class="msg"></div><div class="bar"><i></i></div><div class="fails muted"></div>' +
+            '<div class="msg"></div><div class="bar"><i></i></div><div class="queue muted"></div>' +
+            '<div class="log muted"></div><div class="fails muted"></div>' +
             '<div class="row"><span class="grow"></span><button class="go on"></button><button class="stop"></button></div></div>';
         document.body.appendChild(toastHost);
         toast = {
@@ -1221,6 +1228,8 @@ function page() {
             msg: root.querySelector('.msg'),
             fill: root.querySelector('.bar i'),
             fails: root.querySelector('.fails'),
+            queue: root.querySelector('.queue'),
+            log: root.querySelector('.log'),
             go: root.querySelector('.go'),
             stop: root.querySelector('.stop'),
             min: root.querySelector('.min'),
@@ -1280,6 +1289,7 @@ function page() {
         if (title != null) toast.title.textContent = title;
         toast.msg.textContent = message || '';
         toast.fill.style.width = Math.round(Math.max(0, Math.min(1, fraction || 0)) * 100) + '%';
+        toast.queue.textContent = queue.length ? T.queued(queue.length) : '';
         toast.go.style.display = 'none';
         if (!cancelArmed) toast.stop.textContent = busy ? T.cancel : T.close;
         toast.pill.textContent = '⬇ ' + toast.fill.style.width;
@@ -1317,14 +1327,15 @@ function page() {
         else saveBlob(new Blob(result.parts), name + '.' + result.ext);
     }
 
-    async function downloadList(list, signal, parentFolder) {
+    async function downloadList(list, signal, parentFolder, skipConfirm) {
         var listName = list.title || 'playlist';
         var tracks = await hydrate(list.tracks, signal);
         if (!tracks.length) throw new Error(T.empty);
         var question = parentFolder
             ? T.confirmFolder(listName, tracks.length, parentFolder.name + '/' + safeName(listName))
             : T.confirm(listName, tracks.length);
-        if (!(await ask(listName, question))) throw new Error(T.cancelled);
+        // Something picked while another download was running was queued on purpose; do not stop to ask.
+        if (!skipConfirm && !(await ask(listName, question))) throw new Error(T.cancelled);
 
         // With a save folder each track is written as soon as it is done, into a folder named
         // after the playlist. Without one, everything is zipped in memory and saved at the end.
@@ -1446,20 +1457,24 @@ function page() {
         return saved + '/' + tracks.length;
     }
 
-    async function run(url) {
+    async function run(url, fromQueue) {
         if (busy) {
-            show(null, T.busy, 0);
+            queue.push(url);
+            toast.queue.textContent = T.queued(queue.length);
             return;
         }
         busy = true;
         controller = new AbortController();
         ensureToast();
         toast.fails.textContent = '';
+        if (!fromQueue) toast.log.textContent = '';
         pace = 0;
         onThrottle = function (seconds) {
             if (toast) toast.msg.textContent = T.throttled(seconds);
         };
         show(T.button, T.resolving, 0);
+        var label = '';
+        var outcome = '';
         try {
             // First, while the click still counts as a user gesture.
             var hadFolder = Boolean(await savedFolder());
@@ -1468,19 +1483,35 @@ function page() {
 
             var target = String(url || '').split(/[?#]/)[0];
             var item = await api('/resolve', { url: target }, controller.signal);
+            label = (item && item.title) || target;
             var summary = '';
             if (item && item.kind === 'track') await downloadOne(item, controller.signal, folder);
-            else if (item && Array.isArray(item.tracks)) summary = await downloadList(item, controller.signal, folder);
-            else throw new Error(T.unsupported);
-            busy = false;
-            show(null, T.done + (summary ? ' ' + summary : ''), 1);
+            else if (item && Array.isArray(item.tracks)) {
+                summary = await downloadList(item, controller.signal, folder, fromQueue);
+            } else throw new Error(T.unsupported);
+            outcome = T.done + (summary ? ' ' + summary : '');
         } catch (error) {
-            busy = false;
             var aborted = controller.signal.aborted;
-            show(null, aborted ? T.cancelled : T.failed + ': ' + (error && error.message ? error.message : error), 0);
-        } finally {
-            busy = false;
-            pendingConfirm = null;
+            // Cancelling stops everything, not just the current item.
+            if (aborted) queue = [];
+            outcome = aborted ? T.cancelled : T.failed + ': ' + (error && error.message ? error.message : error);
+        }
+        busy = false;
+        pendingConfirm = null;
+        var failed = outcome.indexOf(T.done) !== 0;
+        var lines = [(failed ? '✕ ' : '✓ ') + (label || T.button) + ' — ' + outcome];
+        if (toast.fails.textContent) lines.push(toast.fails.textContent);
+        // Keep each finished item's result on screen while the queue carries on.
+        if (queue.length || fromQueue) {
+            toast.log.textContent = [toast.log.textContent].concat(lines).filter(Boolean).join('\n');
+            toast.fails.textContent = '';
+        }
+        show(null, outcome, failed ? 0 : 1);
+        if (queue.length) {
+            var nextUrl = queue.shift();
+            setTimeout(function () {
+                run(nextUrl, true);
+            }, 1500);
         }
     }
 
