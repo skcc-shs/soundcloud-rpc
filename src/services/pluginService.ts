@@ -58,36 +58,38 @@ export class PluginService {
 
     private scanPlugins(): void {
         try {
-            if (!existsSync(this.pluginsPath)) return;
-
-            const enabledMap = (this.store.get('enabledPlugins', {}) as Record<string, boolean>) || {};
-            const files = readdirSync(this.pluginsPath);
-
-            for (const file of files) {
-                const filePath = join(this.pluginsPath, file);
-                const stat = statSync(filePath);
-
-                if (!stat.isFile() || extname(file).toLowerCase() !== '.js') continue;
-
-                try {
-                    const source = readFileSync(filePath, 'utf-8');
-                    const metadata = parseMetadata(source, 'js');
-                    const id = basename(file, '.js');
-
-                    if (!metadata.name) metadata.name = id;
-
-                    this.plugins.set(id, {
-                        id,
-                        filePath,
-                        metadata,
-                        enabled: !!enabledMap[id],
-                    });
-                } catch (error) {
-                    console.error(`Failed to load plugin ${file}:`, error);
-                }
-            }
+            // Load user files last so a local override survives app upgrades.
+            if (app.isPackaged) this.scanDirectory(join(process.resourcesPath, 'plugins'));
+            this.scanDirectory(this.pluginsPath);
         } catch (error) {
             console.error('Failed to scan plugins:', error);
+        }
+    }
+
+    private scanDirectory(directory: string): void {
+        if (!existsSync(directory)) return;
+        const enabledMap = (this.store.get('enabledPlugins', {}) as Record<string, boolean>) || {};
+        const files = readdirSync(directory);
+
+        for (const file of files) {
+            const filePath = join(directory, file);
+            try {
+                if (extname(file).toLowerCase() !== '.js' || !statSync(filePath).isFile()) continue;
+                const source = readFileSync(filePath, 'utf-8');
+                const metadata = parseMetadata(source, 'js');
+                const id = basename(file, '.js');
+
+                if (!metadata.name) metadata.name = id;
+
+                this.plugins.set(id, {
+                    id,
+                    filePath,
+                    metadata,
+                    enabled: !!enabledMap[id],
+                });
+            } catch (error) {
+                console.error(`Failed to load plugin ${file}:`, error);
+            }
         }
     }
 

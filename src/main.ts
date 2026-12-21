@@ -14,6 +14,7 @@ import { ElectronBlocker, fullLists } from '@ghostery/adblocker-electron';
 import { readFileSync, writeFileSync, existsSync, mkdirSync, copyFileSync } from 'fs';
 import fetch from 'cross-fetch';
 import { setupDarwinMenu, setKeepOnTopChecked } from './macos/menu';
+import { checkMacUpdate } from './macos/update';
 import { DockMenu } from './macos/dockMenu';
 import { buildDesktopEntry } from './linux/desktopEntry';
 import { isSandboxUsable, systemSandboxProbe } from './linux/sandbox';
@@ -228,6 +229,11 @@ let displaySCSmallIcon = store.get('displaySCSmallIcon') as boolean;
 function setupUpdater() {
     if (!store.get('autoUpdaterEnabled', true)) {
         console.log('Auto-updater disabled by user setting');
+        return;
+    }
+
+    if (isMac) {
+        if (app.isPackaged) void checkMacUpdate(false);
         return;
     }
 
@@ -618,6 +624,7 @@ async function init() {
 
     if (process.platform === 'darwin') {
         setupDarwinMenu({
+            checkUpdates: () => void checkMacUpdate(true),
             openSettings: () => settingsManager?.toggle(),
             goBack: navigateBack,
             goForward: navigateForward,

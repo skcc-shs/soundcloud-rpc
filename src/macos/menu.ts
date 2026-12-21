@@ -1,6 +1,7 @@
 import { Menu, shell } from 'electron';
 
 export interface DarwinMenuHandlers {
+    checkUpdates: () => void;
     openSettings: () => void;
     goBack: () => void;
     goForward: () => void;
@@ -15,6 +16,7 @@ function buildTemplate(handlers: DarwinMenuHandlers): Electron.MenuItemConstruct
             role: 'appMenu',
             submenu: [
                 { role: 'about' },
+                { label: 'Check for Updates…', click: handlers.checkUpdates },
                 { type: 'separator' },
                 { label: 'Settings…', accelerator: 'Command+,', click: () => handlers.openSettings() },
                 { type: 'separator' },

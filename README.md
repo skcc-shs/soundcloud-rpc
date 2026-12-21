@@ -26,7 +26,12 @@ macOS use. Changes here are not sent upstream.
 - **Keep on Top**: Window > Keep on Top (`Cmd+Shift+T`) keeps the player above other windows. The choice is saved.
 - **Restore last page**: the app reopens the last SoundCloud page you were on instead of Discover.
 - **More navigation shortcuts**: `Cmd+[` / `Cmd+]` and `Cmd+Left` / `Cmd+Right` go back and forward.
-- **Auto-update from this fork**: the updater checks this repository's releases, not upstream.
+- **Mac updates**: use SoundCloud > Check for Updates… or enable automatic checks at startup. Choose Download and Open
+  Installer to verify the Apple Silicon DMG against GitHub's SHA-256 digest and open it. Quit SoundCloud, then drag the
+  app to Applications and choose Replace.
+- **Bundled plugins**: enable Audio FX, Downloader, Listening Stats, Hide Reposts and other plugins under Settings >
+  Plugins. They update with the app. A user plugin with the same filename takes precedence. Move that file out of the
+  plugins folder to switch back to the bundled version.
 
 ## Install (macOS)
 
@@ -95,6 +100,16 @@ npm run build-mac   # build the macOS .dmg into build/
 
 Builds made without castlabs EVS credentials are not VMP-signed. Regular tracks play normally. DRM-protected content may
 not.
+
+## Release bot
+
+Push app, plugin, theme or packaging changes to main, or run Release bot from GitHub Actions on main. If the package
+version already has a tag, the bot increments the patch number. For a minor or major release, set a higher untagged
+version in package.json first.
+
+The bot runs tests and builds on macOS (Apple Silicon), Windows and Linux. After all builds pass, it pushes the version
+commit (if needed) and tag together, then publishes the installers to GitHub Releases. The workflow needs permission to
+push to main and create tags and releases.
 
 ## Keeping up with upstream
 

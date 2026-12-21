@@ -1,64 +1,125 @@
-name: Build/release
+name: Release bot
 
-on: push
+on:
+    push:
+        branches: [main]
+        paths:
+            - 'src/**'
+            - 'plugins/**'
+            - 'themes/**'
+            - 'assets/**'
+            - 'build-resources/**'
+            - 'scripts/**'
+            - 'package.json'
+            - 'pnpm-lock.yaml'
+            - 'pnpm-workspace.yaml'
+            - 'tsconfig.json'
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+concurrency:
+    group: release-main
+    cancel-in-progress: false
 
 jobs:
-    release:
-        runs-on: ${{ matrix.os }}
-        env:
-            EVS_USERNAME: ${{ secrets.EVS_USERNAME }}
-            EVS_PASSWORD: ${{ secrets.EVS_PASSWORD }}
-            # forks don't have the evs secrets, build unsigned there instead of dying
-            STRICT_VMP_SIGNING: ${{ secrets.EVS_USERNAME != '' }}
+    version:
+        if: github.ref == 'refs/heads/main'
+        runs-on: ubuntu-latest
+        outputs:
+            number: ${{ steps.version.outputs.number }}
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  fetch-depth: 0
+            - id: version
+              run: |
+                  version=$(node -p "require('./package.json').version")
+                  [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+                  if git rev-parse --verify --quiet "refs/tags/v$version"; then
+                      version="${version%.*}.$((${version##*.} + 1))"
+                  fi
+                  echo "number=$version" >> "$GITHUB_OUTPUT"
 
+    build:
+        needs: version
+        runs-on: ${{ matrix.os }}
         strategy:
+            fail-fast: false
             matrix:
                 os: [macos-latest, windows-latest, ubuntu-latest]
-
         steps:
-            - name: Check out Git repository
-              uses: actions/checkout@v4
-
-            - name: Install pnpm
-              uses: pnpm/action-setup@v4
+            - uses: actions/checkout@v4
+              with:
+                  persist-credentials: false
+            - uses: pnpm/action-setup@v4
               with:
                   version: 10
-
-            - name: Install Node.js
-              uses: actions/setup-node@v4
+            - uses: actions/setup-node@v4
               with:
                   node-version: 24
-                  cache: 'pnpm'
-
-            - name: Install Python
-              uses: actions/setup-python@v5
+                  cache: pnpm
+            - run: pnpm install --frozen-lockfile
+            - run: pnpm test
+            - run: pnpm exec prettier --check .
+            - run: pnpm exec tsc
+            - run: pnpm run copy-header
+            - name: Set release version
+              run:
+                  npm version ${{ needs.version.outputs.number }} --allow-same-version --no-git-tag-version
+                  --ignore-scripts
+            - uses: actions/setup-python@v5
+              if: runner.os != 'Linux'
               with:
                   python-version: '3.11'
-
-            - name: Install EVS client
-              if: matrix.os != 'ubuntu-latest' && env.EVS_USERNAME != ''
-              run: python -m pip install castlabs_evs
-
-            - name: Authenticate EVS (non-interactive)
-              if: matrix.os != 'ubuntu-latest' && env.EVS_USERNAME != ''
-              run: python scripts/evs-auth.py
-
-            - name: Install dependencies
-              run: pnpm install
-
-            - name: Run tests
-              run: pnpm test
-
-            - name: Check code formatting with Prettier
-              run: pnpm prettier --check .
-
-            - name: Build/release Electron app
-              uses: actions-marketplace-validations/njzydark_action-electron-builder-pnpm@pnpm
-              with:
-                  github_token: ${{ secrets.github_token }}
-                  package_manager: 'pnpm'
-                  release: ${{ startsWith(github.ref, 'refs/tags/v') }}
+            - name: Package release
+              shell: bash
               env:
-                  EVS_USERNAME: ${{ env.EVS_USERNAME }}
-                  EVS_PASSWORD: ${{ env.EVS_PASSWORD }}
-                  STRICT_VMP_SIGNING: ${{ env.STRICT_VMP_SIGNING }}
+                  EVS_USERNAME: ${{ secrets.EVS_USERNAME }}
+                  EVS_PASSWORD: ${{ secrets.EVS_PASSWORD }}
+              run: |
+                  if [[ "$RUNNER_OS" != Linux && -n "$EVS_USERNAME" ]]; then
+                      python -m pip install castlabs_evs
+                      python scripts/evs-auth.py
+                      export STRICT_VMP_SIGNING=true
+                  fi
+                  pnpm exec electron-builder --publish never
+            - uses: actions/upload-artifact@v4
+              with:
+                  name: installers-${{ matrix.os }}
+                  if-no-files-found: error
+                  retention-days: 3
+                  path: |
+                      build/soundcloud-*
+                      build/latest*.yml
+
+    publish:
+        needs: [version, build]
+        runs-on: ubuntu-latest
+        permissions:
+            contents: write
+        env:
+            VERSION: ${{ needs.version.outputs.number }}
+            GH_TOKEN: ${{ github.token }}
+        steps:
+            - uses: actions/checkout@v4
+            - uses: actions/download-artifact@v4
+              with:
+                  pattern: installers-*
+                  path: installers
+                  merge-multiple: true
+            - name: Tag tested build and publish all installers together
+              run: |
+                  test -s "installers/soundcloud-$VERSION-mac.dmg"
+                  test -s "installers/soundcloud-$VERSION-installer-win.exe"
+                  test -s "installers/soundcloud-$VERSION-linux.AppImage"
+                  git config user.name 'github-actions[bot]'
+                  git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+                  if [ "$(node -p "require('./package.json').version")" != "$VERSION" ]; then
+                      npm version "$VERSION" --no-git-tag-version --ignore-scripts
+                      git commit -m "chore: release v$VERSION" -- package.json package-lock.json
+                  fi
+                  git tag "v$VERSION"
+                  git push --atomic origin HEAD:main "refs/tags/v$VERSION"
+                  gh release create "v$VERSION" installers/* --verify-tag --generate-notes --title "SoundCloud $VERSION"
