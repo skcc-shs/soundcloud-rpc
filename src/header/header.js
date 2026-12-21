@@ -297,9 +297,10 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 const updateButton = document.getElementById('update-btn');
-updateButton.addEventListener('click', () => ipcRenderer.send('mac-update-request'));
+updateButton.addEventListener('click', () => ipcRenderer.send('mac-update-request', updateButton.dataset.version));
 ipcRenderer.on('mac-update-state', (_, state) => {
     updateButton.hidden = !state.latest;
+    updateButton.dataset.version = state.installVersion || '';
     updateButton.textContent = state.label;
     updateButton.disabled = state.busy;
     updateButton.title = state.description;

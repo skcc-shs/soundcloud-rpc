@@ -41,6 +41,18 @@ export async function installImage(image: string, version: string, target: strin
         }
         const { stdout } = await run('/usr/bin/file', ['-b', join(staged, 'Contents/MacOS/SoundCloud')]);
         if (!stdout.includes('arm64')) throw new Error('This update is not for Apple Silicon.');
+        // Probe the staged Electron runtime before moving the working installation.
+        await run(
+            join(staged, 'Contents/MacOS/SoundCloud'),
+            [
+                '-e',
+                `const load = require('module').createRequire(process.resourcesPath + '/app.asar/package.json');
+            load('cross-fetch');
+            load('electron-updater');
+            load('tldts-experimental');`,
+            ],
+            { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, timeout: 90000 },
+        );
         await mkdir(backups, { recursive: true });
         const backupDir = await mkdtemp(join(backups, 'before-' + version + '-'));
         replaceBundle(target, staged, join(backupDir, 'SoundCloud.app'));

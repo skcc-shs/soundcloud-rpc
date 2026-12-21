@@ -1241,10 +1241,11 @@ export class SettingsManager {
 
             const updateButton = document.getElementById('check-update');
             if (updateButton) {
-                updateButton.addEventListener('click', () => ipcRenderer.send('mac-update-request'));
+                updateButton.addEventListener('click', () => ipcRenderer.send('mac-update-request', updateButton.dataset.version));
                 ipcRenderer.on('mac-update-state', (_, state) => {
                     document.getElementById('installed-version').textContent = 'SoundCloud ' + state.current;
                     document.getElementById('update-description').textContent = state.description;
+                    updateButton.dataset.version = state.installVersion || '';
                     updateButton.textContent = state.label;
                     updateButton.disabled = state.busy;
                 });

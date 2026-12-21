@@ -20,7 +20,7 @@ function sendState(view: Electron.WebContents) {
         idle: ['Check for Updates', 'Check GitHub for a new version.'],
         checking: ['Checking…', 'Looking for updates…'],
         current: ['Check for Updates', 'You’re up to date.'],
-        available: [`Update to ${latest}`, 'A new version is available.'],
+        available: ['Update & Restart', `SoundCloud ${latest} is available. Playback will stop on restart.`],
         downloading: [
             percent === undefined ? 'Downloading…' : `Downloading ${percent}%`,
             `Getting SoundCloud ${latest}…`,
@@ -31,6 +31,7 @@ function sendState(view: Electron.WebContents) {
     view.send('mac-update-state', {
         current: app.getVersion(),
         latest,
+        installVersion: phase === 'available' ? latest : undefined,
         label,
         description,
         busy: ['checking', 'downloading', 'installing'].includes(phase),
@@ -48,8 +49,10 @@ function publish(next: typeof state) {
     views.forEach(sendState);
 }
 
-export function requestUpdate(event: Electron.IpcMainEvent) {
-    if (views.has(event.sender) && event.senderFrame === event.sender.mainFrame) void checkMacUpdate(true);
+export function requestUpdate(event: Electron.IpcMainEvent, displayedVersion?: string) {
+    if (!views.has(event.sender) || event.senderFrame !== event.sender.mainFrame) return;
+    const selected = state.phase === 'available' && displayedVersion === state.latest ? displayedVersion : undefined;
+    return checkMacUpdate(true, selected);
 }
 
 interface Release {
@@ -104,7 +107,7 @@ async function downloadAndInstall(installer: NonNullable<ReturnType<typeof selec
     }
 }
 
-export async function checkMacUpdate(manual: boolean) {
+export async function checkMacUpdate(manual: boolean, selected?: string) {
     if (busy) {
         if (manual) await dialog.showMessageBox({ message: 'An update check or download is already in progress.' });
         return;
@@ -126,13 +129,16 @@ export async function checkMacUpdate(manual: boolean) {
         }
         publish({ phase: 'available', latest: installer.version });
         if (!manual) return;
-        const choice = await dialog.showMessageBox({
-            message: `SoundCloud ${installer.version} is available`,
-            detail: `Installed version: ${current}. SoundCloud will download the update, back up the current app and restart. Playback will stop.`,
-            buttons: ['Update and Restart', 'Later'],
-            cancelId: 1,
-        });
-        if (choice.response !== 0) return;
+        // A version-specific click authorizes only the release displayed when the button was pressed.
+        if (selected !== installer.version) {
+            const choice = await dialog.showMessageBox({
+                message: `SoundCloud ${installer.version} is available`,
+                detail: `Installed version: ${current}. SoundCloud will download the update, back up the current app and restart. Playback will stop.`,
+                buttons: ['Update and Restart', 'Later'],
+                cancelId: 1,
+            });
+            if (choice.response !== 0) return;
+        }
         publish({ phase: 'downloading', latest: installer.version });
         await downloadAndInstall(installer);
         app.relaunch({ execPath: '/Applications/SoundCloud.app/Contents/MacOS/SoundCloud' });
