@@ -26,9 +26,12 @@ macOS use. Changes here are not sent upstream.
 - **Keep on Top**: Window > Keep on Top (`Cmd+Shift+T`) keeps the player above other windows. The choice is saved.
 - **Restore last page**: the app reopens the last SoundCloud page you were on instead of Discover.
 - **More navigation shortcuts**: `Cmd+[` / `Cmd+]` and `Cmd+Left` / `Cmd+Right` go back and forward.
-- **Mac updates**: use SoundCloud > Check for Updates… or enable automatic checks at startup. Choose Download and Open
-  Installer to verify the Apple Silicon DMG against GitHub's SHA-256 digest and open it. Quit SoundCloud, then drag the
-  app to Applications and choose Replace.
+- **Mac updates**: on Apple Silicon, install SoundCloud in `/Applications`. With automatic checks enabled, the app
+  checks at startup and every six hours. Click **Update to …** next to the settings gear, then **Update and Restart**.
+  You can also use **Check for Updates** in Settings or the app menu. The app verifies the GitHub SHA-256 digest, bundle
+  metadata and ad-hoc signature, then backs up the previous app under
+  `~/Library/Application Support/soundcloud-rpc/backups` before replacing it. If the Applications folder is not
+  writable, use View Releases to install manually.
 - **Bundled plugins**: enable Audio FX, Downloader, Listening Stats, Hide Reposts and other plugins under Settings >
   Plugins. They update with the app. A user plugin with the same filename takes precedence. Move that file out of the
   plugins folder to switch back to the bundled version.

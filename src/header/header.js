@@ -295,3 +295,12 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }, 100);
 });
+
+const updateButton = document.getElementById('update-btn');
+updateButton.addEventListener('click', () => ipcRenderer.send('mac-update-request'));
+ipcRenderer.on('mac-update-state', (_, state) => {
+    updateButton.hidden = !state.latest;
+    updateButton.textContent = state.label;
+    updateButton.disabled = state.busy;
+    updateButton.title = state.description;
+});

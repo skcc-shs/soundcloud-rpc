@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 
 const SEND_CHANNELS = new Set([
+    'mac-update-request',
     'apply-changes',
     'setting-changed',
     'show-plugin-homepage-dialog',
@@ -26,7 +27,13 @@ const INVOKE_CHANNELS = new Set([
     'get-accounts',
 ]);
 
-const ON_CHANNELS = new Set(['presence-preview-update', 'theme-changed', 'update-translations', 'accounts-updated']);
+const ON_CHANNELS = new Set([
+    'mac-update-state',
+    'presence-preview-update',
+    'theme-changed',
+    'update-translations',
+    'accounts-updated',
+]);
 
 function isHttpsUrl(value: string): boolean {
     try {

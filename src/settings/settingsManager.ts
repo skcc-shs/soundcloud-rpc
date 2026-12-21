@@ -886,6 +886,18 @@ export class SettingsManager {
                         <span class="slider"></span>
                     </label>
                 </div>
+                ${
+                    isMac
+                        ? `
+                <div class="setting-item" style="gap: 12px">
+                    <div>
+                        <span id="installed-version">SoundCloud</span>
+                        <div class="description" style="margin-top: 4px" role="status" id="update-description"></div>
+                    </div>
+                    <button type="button" class="theme-button" id="check-update" style="flex: none" disabled>Check for Updates</button>
+                </div>`
+                        : ''
+                }
                 <div class="setting-item">
                     <span data-i18n="enableTrackParser">${this.translationService.translate('enableTrackParser')}</span>
                     <label class="toggle">
@@ -1226,6 +1238,17 @@ export class SettingsManager {
                 openExternal: (url) => window.settingsAPI.openExternal(url),
                 openPath: (targetPath) => window.settingsAPI.openPath(targetPath),
             };
+
+            const updateButton = document.getElementById('check-update');
+            if (updateButton) {
+                updateButton.addEventListener('click', () => ipcRenderer.send('mac-update-request'));
+                ipcRenderer.on('mac-update-state', (_, state) => {
+                    document.getElementById('installed-version').textContent = 'SoundCloud ' + state.current;
+                    document.getElementById('update-description').textContent = state.description;
+                    updateButton.textContent = state.label;
+                    updateButton.disabled = state.busy;
+                });
+            }
 
             // data loading functions
             async function loadCustomThemes() {

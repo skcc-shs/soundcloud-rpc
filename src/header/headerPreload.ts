@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 
 const SEND_CHANNELS = new Set([
+    'mac-update-request',
     'cancel-refresh',
     'close-window',
     'maximize-window',
@@ -15,6 +16,7 @@ const SEND_CHANNELS = new Set([
 const INVOKE_CHANNELS = new Set(['get-navigation-controls-enabled', 'get-theme-colors', 'is-maximized']);
 
 const ON_CHANNELS = new Set([
+    'mac-update-state',
     'navigation-controls-toggle',
     'navigation-state-changed',
     'now-playing-changed',

@@ -14,7 +14,7 @@ import { ElectronBlocker, fullLists } from '@ghostery/adblocker-electron';
 import { readFileSync, writeFileSync, existsSync, mkdirSync, copyFileSync } from 'fs';
 import fetch from 'cross-fetch';
 import { setupDarwinMenu, setKeepOnTopChecked } from './macos/menu';
-import { checkMacUpdate } from './macos/update';
+import { attachUpdateView, checkMacUpdate, requestUpdate } from './macos/update';
 import { DockMenu } from './macos/dockMenu';
 import { buildDesktopEntry } from './linux/desktopEntry';
 import { isSandboxUsable, systemSandboxProbe } from './linux/sandbox';
@@ -226,6 +226,18 @@ let displayWhenIdling = store.get('displayWhenIdling') as boolean;
 let displaySCSmallIcon = store.get('displaySCSmallIcon') as boolean;
 
 // Update handling
+if (isMac) {
+    ipcMain.on('mac-update-request', requestUpdate);
+    if (app.isPackaged) {
+        setInterval(
+            () => {
+                if (store.get('autoUpdaterEnabled', true)) void checkMacUpdate(false);
+            },
+            6 * 60 * 60 * 1000,
+        ).unref();
+    }
+}
+
 function setupUpdater() {
     if (!store.get('autoUpdaterEnabled', true)) {
         console.log('Auto-updater disabled by user setting');
@@ -674,6 +686,7 @@ async function init() {
     mainWindow.addBrowserView(headerView);
     headerView.setBounds({ x: 0, y: 0, width: mainWindow.getBounds().width, height: 32 });
     headerView.setAutoResize({ width: true, height: false });
+    if (isMac) attachUpdateView(headerView.webContents);
     headerView.webContents.loadFile(path.join(__dirname, 'header', 'header.html'));
 
     // get selected account and define partition
@@ -723,7 +736,10 @@ async function init() {
     shortcutService = new ShortcutService(mainWindow);
     shortcutService.attachToWebContents(contentView.webContents);
     shortcutService.attachToWebContents(headerView.webContents);
-    settingsManager.onWebContentsCreated((webContents) => shortcutService.attachToWebContents(webContents));
+    settingsManager.onWebContentsCreated((webContents) => {
+        shortcutService.attachToWebContents(webContents);
+        if (isMac) attachUpdateView(webContents);
+    });
     settingsManager.onVisibilityChange((visible) => {
         shortcutService.setEnabled('closeSettings', visible);
         headerView?.webContents.send('settings-visibility-changed', visible);

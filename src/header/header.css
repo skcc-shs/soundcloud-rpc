@@ -387,3 +387,23 @@ html.theme-light:root {
     --scrollbar-thumb: rgba(0, 0, 0, 0.2);
     --scrollbar-thumb-hover: rgba(0, 0, 0, 0.3);
 }
+
+#update-btn {
+    color: var(--header-text);
+    background: color-mix(in srgb, var(--header-accent) 16%, var(--header-bg));
+    border: 1px solid color-mix(in srgb, var(--header-accent) 65%, transparent);
+    border-radius: 12px;
+    padding: 3px 9px;
+    margin-right: 6px;
+    white-space: nowrap;
+    font:
+        600 11px/14px -apple-system,
+        sans-serif;
+    cursor: pointer;
+}
+#update-btn:enabled:hover {
+    background: color-mix(in srgb, var(--header-accent) 32%, var(--header-bg));
+}
+#update-btn:disabled {
+    cursor: progress;
+}
