@@ -1,4 +1,5 @@
 import { app, dialog, shell } from 'electron';
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -107,6 +108,27 @@ async function downloadAndInstall(installer: NonNullable<ReturnType<typeof selec
     }
 }
 
+// Launch the replacement by bundle path only after the old process releases its single-instance lock.
+async function restartMacApp() {
+    const helper = spawn(
+        '/bin/sh',
+        [
+            '-c',
+            'while kill -0 "$1" 2>/dev/null; do /bin/sleep 0.25; done; exec /usr/bin/open -n "$2"',
+            'soundcloud-restart',
+            String(process.pid),
+            '/Applications/SoundCloud.app',
+        ],
+        { detached: true, stdio: 'ignore', cwd: '/' },
+    );
+    await new Promise<void>((resolve, reject) => {
+        helper.once('error', reject);
+        helper.once('spawn', resolve);
+    });
+    helper.unref();
+    app.quit();
+}
+
 export async function checkMacUpdate(manual: boolean, selected?: string) {
     if (busy) {
         if (manual) await dialog.showMessageBox({ message: 'An update check or download is already in progress.' });
@@ -141,8 +163,7 @@ export async function checkMacUpdate(manual: boolean, selected?: string) {
         }
         publish({ phase: 'downloading', latest: installer.version });
         await downloadAndInstall(installer);
-        app.relaunch({ execPath: '/Applications/SoundCloud.app/Contents/MacOS/SoundCloud' });
-        app.quit();
+        await restartMacApp();
     } catch (error) {
         console.error('Mac update failed', error);
         publish({ phase: 'error', latest: state.latest });
