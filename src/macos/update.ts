@@ -108,13 +108,14 @@ async function downloadAndInstall(installer: NonNullable<ReturnType<typeof selec
     }
 }
 
-// Launch the replacement by bundle path only after the old process releases its single-instance lock.
+// Release the singleton before quitting. macOS can keep an Electron process around
+// after its windows close, so waiting on the old PID indefinitely would strand the user.
 async function restartMacApp() {
     const helper = spawn(
         '/bin/sh',
         [
             '-c',
-            'while kill -0 "$1" 2>/dev/null; do /bin/sleep 0.25; done; exec /usr/bin/open -n "$2"',
+            'for i in 1 2 3 4 5 6 7 8; do kill -0 "$1" 2>/dev/null || break; /bin/sleep 0.5; done; exec /usr/bin/open -n "$2"',
             'soundcloud-restart',
             String(process.pid),
             '/Applications/SoundCloud.app',
@@ -126,6 +127,7 @@ async function restartMacApp() {
         helper.once('spawn', resolve);
     });
     helper.unref();
+    app.releaseSingleInstanceLock();
     app.quit();
 }
 
