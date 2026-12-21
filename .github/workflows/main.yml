@@ -55,7 +55,7 @@ jobs:
                   persist-credentials: false
             - uses: pnpm/action-setup@v4
               with:
-                  version: 10
+                  version: 10.10.0
             - uses: actions/setup-node@v4
               with:
                   node-version: 24
@@ -85,6 +85,17 @@ jobs:
                       export STRICT_VMP_SIGNING=true
                   fi
                   pnpm exec electron-builder --publish never
+            - name: Verify dependencies inside the packaged app
+              shell: bash
+              env:
+                  ELECTRON_RUN_AS_NODE: '1'
+              run: |
+                  case "$RUNNER_OS" in
+                      macOS) executable=build/mac-arm64/SoundCloud.app/Contents/MacOS/SoundCloud ;;
+                      Windows) executable=build/win-unpacked/SoundCloud.exe ;;
+                      Linux) executable=build/linux-unpacked/soundcloud-rpc ;;
+                  esac
+                  "$executable" scripts/check-bundle.cjs
             - uses: actions/upload-artifact@v4
               with:
                   name: installers-${{ matrix.os }}

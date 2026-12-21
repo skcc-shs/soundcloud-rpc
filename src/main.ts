@@ -651,10 +651,10 @@ async function init() {
     windowState.manage(mainWindow);
     if (store.get('alwaysOnTop', false)) mainWindow.setAlwaysOnTop(true);
 
-    // handle window close event for minimize to tray
+    // Keep the Mac window and its IPC handlers available when reopening from the Dock.
     mainWindow.on('close', (event) => {
         const minimizeToTray = store.get('minimizeToTray', true);
-        if (minimizeToTray && !isQuitting) {
+        if ((isMac || minimizeToTray) && !isQuitting) {
             event.preventDefault();
             mainWindow.hide();
         }
@@ -872,7 +872,7 @@ async function init() {
                 fullLists,
                 { enableCompression: true },
                 {
-                    path: 'engine.bin',
+                    path: path.join(app.getPath('userData'), 'engine.bin'),
                     read: async (...args) => readFileSync(...args),
                     write: async (...args) => writeFileSync(...args),
                 },
@@ -1530,11 +1530,7 @@ app.on('window-all-closed', function () {
     }
 });
 
-app.on('activate', function () {
-    if (mainWindow === null) {
-        init();
-    }
-});
+app.on('activate', showMainWindow);
 
 app.on('before-quit', () => {
     isQuitting = true;
@@ -1555,10 +1551,10 @@ app.on('will-quit', () => {
 });
 
 // focus window when second instance opened
-app.on('second-instance', () => {
-    if (!mainWindow) {
-        return;
-    }
+app.on('second-instance', showMainWindow);
+
+function showMainWindow() {
+    if (!mainWindow || mainWindow.isDestroyed() || isQuitting) return;
 
     // when minimize to tray active, window is hidden
     if (!mainWindow.isVisible()) {
@@ -1569,7 +1565,7 @@ app.on('second-instance', () => {
     }
 
     mainWindow.focus();
-});
+}
 
 export function queueToastNotification(message: string) {
     if (mainWindow && notificationManager) {
